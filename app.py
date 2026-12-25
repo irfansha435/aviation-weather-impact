@@ -3,10 +3,11 @@ import pandas as pd
 import numpy as np
 import requests
 import airportsdata
+import json
+import streamlit.components.v1 as components
 from math import radians, sin, cos, sqrt, atan2
 from sklearn.ensemble import RandomForestRegressor, RandomForestClassifier
 import plotly.express as px
-import plotly.graph_objects as go
 
 # ---------------------------------------------------------
 # 1. PAGE SETUP & AVIATION COCKPIT / OCC CUSTOM CSS THEME
@@ -19,19 +20,14 @@ st.set_page_config(
 
 st.markdown("""
 <style>
-    /* Deep Night-Sky & Radar Backdrop */
     .stApp {
         background: radial-gradient(circle at top right, #0D1F3C 0%, #060D1A 60%, #040811 100%);
         color: #E6F1FF;
     }
-
-    /* Sidebar Flight Deck Styling */
     section[data-testid="stSidebar"] {
         background-color: #081224;
         border-right: 1px solid rgba(0, 212, 255, 0.25);
     }
-
-    /* Aviation Telemetry Header Banner */
     .occ-banner {
         background: linear-gradient(90deg, rgba(13, 35, 68, 0.92) 0%, rgba(8, 22, 46, 0.95) 100%);
         border: 1px solid rgba(0, 212, 255, 0.4);
@@ -54,8 +50,6 @@ st.markdown("""
         margin-top: 6px;
         margin-bottom: 0;
     }
-
-    /* Glass Telemetry Cards */
     .telemetry-card {
         background: rgba(11, 27, 52, 0.85);
         border: 1px solid rgba(56, 189, 248, 0.3);
@@ -81,8 +75,6 @@ st.markdown("""
         color: #94A3B8;
         margin-top: 4px;
     }
-
-    /* KPI Metric Boxes */
     div[data-testid="stMetric"] {
         background: rgba(11, 27, 52, 0.9);
         border: 1px solid rgba(0, 212, 255, 0.35);
@@ -148,7 +140,6 @@ def calculate_distance_km(lat1, lon1, lat2, lon2):
     c = 2 * atan2(sqrt(a), sqrt(1 - a))
     return int(round(R * c))
 
-@st.cache_data(ttl=600)
 @st.cache_data(ttl=300)
 def fetch_live_airport_weather(lat, lon):
     base = "https://" + "api." + "open-meteo.com" + "/v1/forecast"
@@ -161,12 +152,9 @@ def fetch_live_airport_weather(lat, lon):
         res = requests.get(base, params=params, timeout=10)
         res.raise_for_status()
         current = res.json().get("current", {})
-
-        # Estimate runway visibility from live cloud cover & precipitation
         precip = float(current.get("precipitation") or 0.0)
         clouds = float(current.get("cloud_cover") or 20.0)
         est_vis = 800.0 if precip > 5.0 else (2800.0 if precip > 1.0 else (6000.0 if clouds > 85 else 10000.0))
-
         return {
             "temp": float(current.get("temperature_2m") or 26.0),
             "precip": precip,
@@ -175,8 +163,7 @@ def fetch_live_airport_weather(lat, lon):
             "code": int(current.get("weather_code") or 0),
             "status": "LIVE METEO FEED"
         }
-    except Exception as e:
-        st.warning(f"Weather API error: {e}")
+    except Exception:
         return {
             "temp": 27.0, "precip": 0.0, "wind": 12.0,
             "visibility": 8000.0, "code": 0, "status": "STANDBY METEO"
@@ -248,7 +235,7 @@ def train_ai_models():
 
     X = pd.get_dummies(data[["haul_type", "aircraft", "weather", "time_of_day", "passengers"]])
 
-    clf = RandomForestClassifier(n_estimators=80, random_state=42).fit(X, is_delayed := high_risk)
+    clf = RandomForestClassifier(n_estimators=80, random_state=42).fit(X, high_risk)
     reg = RandomForestRegressor(n_estimators=80, random_state=42).fit(X, disruption_mins)
 
     return clf, reg, X.columns.tolist()
@@ -325,12 +312,10 @@ use_live_weather = True
 orig_weather = fetch_live_airport_weather(orig_info["lat"], orig_info["lon"])
 dest_weather = fetch_live_airport_weather(dest_info["lat"], dest_info["lon"])
 weather = classify_weather_severity(orig_weather, dest_weather)
+
 # ---------------------------------------------------------
 # 6. FLIGHTRADAR24-STYLE GPU RADAR (CUSTOM AIRCRAFT ICONS + SMOOTH MOTION)
 # ---------------------------------------------------------
-import json
-import streamlit.components.v1 as components
-
 def project_future_position(lat, lon, speed_kts, heading_deg, minutes_ahead):
     if speed_kts <= 0 or minutes_ahead <= 0:
         return lat, lon
@@ -352,15 +337,15 @@ def project_future_position(lat, lon, speed_kts, heading_deg, minutes_ahead):
 def classify_airframe_icon(type_code):
     t = (type_code or "").upper().strip()
     if any(t.startswith(p) for p in ["AT4", "AT7", "DH8", "DHC", "SF3", "E120", "B190", "C208", "PC12"]):
-        return "atr"       # Twin-turboprop (ATR 72 / Dash 8)
+        return "atr"
     elif any(t.startswith(p) for p in ["A38", "B74"]):
-        return "heavy4"    # 4-engine super/heavy (A380 / B747)
+        return "heavy4"
     elif any(t.startswith(p) for p in ["B77", "B78", "A35", "A33", "A34", "B76"]):
-        return "widebody"  # Twin-aisle widebody (B777 / A350 / B787)
+        return "widebody"
     elif any(t.startswith(p) for p in ["H60", "EC", "AS3", "B06", "B40", "R44", "S76", "AW1"]):
-        return "heli"      # Helicopter
+        return "heli"
     else:
-        return "a320"      # Narrowbody jet (A320 / A321 / B737)
+        return "a320"
 
 @st.cache_data(ttl=45)
 def fetch_live_aircraft_adsb(lat1, lon1, lat2, lon2):
@@ -459,7 +444,7 @@ with t_col3:
 
 r_col1, r_col2 = st.columns([3.2, 1])
 with r_col1:
-    st.caption("✈️ **Smooth GPU Radar Active:** Only the aircraft icons glide across the map in real time (ATR turboprops, A320/B737 narrowbodies, and B777/A350 widebodies). Click any plane on the map for instant telemetry, or pick it in the box below for +60m weather forecasting.")
+    st.caption("✈️ **Smooth GPU Radar Active:** Only aircraft icons glide across the map in real time (ATR turboprops, A320/B737 narrowbodies, and B777/A350 widebodies). Click any plane on the map for instant telemetry, or pick it in the box below for +60m weather forecasting.")
 with r_col2:
     if st.button("🔄 Sync Live ADS-B Feed", use_container_width=True):
         fetch_live_aircraft_adsb.clear()
@@ -492,14 +477,18 @@ if not live_planes_df.empty:
         "f60": {"lat": future_60_pos[0], "lon": future_60_pos[1]}
     })
 
-    # Smooth MapLibre GL JS Radar Component (Updates ONLY aircraft layer every 1s without reloading map)
+    maplibre_js = "https://" + "unpkg.com" + "/maplibre-gl@4.7.1/dist/maplibre-gl.js"
+    maplibre_css = "https://" + "unpkg.com" + "/maplibre-gl@4.7.1/dist/maplibre-gl.css"
+    dark_style_url = "https://" + "cartocdn.com" + "/gl/dark-matter-gl-style/style.json"
+    svg_ns = "http://" + "www.w3.org" + "/2000/svg"
+
     radar_html = f"""
     <!DOCTYPE html>
     <html>
     <head>
       <meta charset="utf-8" />
-      <script src="https://unpkg.com"></script>
-      <link href="https://unpkg.com" rel="stylesheet" />
+      <script src="{maplibre_js}"></script>
+      <link href="{maplibre_css}" rel="stylesheet" />
       <style>
         body {{ margin: 0; padding: 0; background: #060D1A; font-family: sans-serif; }}
         #map {{ width: 100%; height: 420px; border-radius: 10px; border: 1px solid rgba(0, 212, 255, 0.35); }}
@@ -527,370 +516,4 @@ if not live_planes_df.empty:
         🟡 <b>ATR / A320 / B777</b> Live Silhouettes &nbsp;|&nbsp; 🔴 <b>Selected Flight +60m WX Track</b> &nbsp;|&nbsp; Click any plane for details
       </div>
       <script>
-        const planes = {planes_json};
-        const routeData = {route_json};
-
-        // Custom SVG Aircraft Silhouettes (ATR Turboprop, A320 Narrowbody, Widebody, 4-Engine Heavy)
-        const svgShapes = {{
-          atr: `<svg xmlns="http://w3.org" width="36" height="36" viewBox="0 0 64 64">
-                  <g fill="COLOR" stroke="#060D1A" stroke-width="2">
-                    <rect x="29" y="8" width="6" height="46" rx="3"/>
-                    <polygon points="4,27 60,27 58,33 6,33"/>
-                    <rect x="17" y="21" width="4" height="10" rx="1"/>
-                    <rect x="43" y="21" width="4" height="10" rx="1"/>
-                    <line x1="13" y1="20" x2="25" y2="20" stroke="#FFFFFF" stroke-width="2.5"/>
-                    <line x1="39" y1="20" x2="51" y2="20" stroke="#FFFFFF" stroke-width="2.5"/>
-                    <polygon points="21,50 43,50 41,54 23,54"/>
-                  </g>
-                </svg>`,
-          a320: `<svg xmlns="http://w3.org" width="36" height="36" viewBox="0 0 64 64">
-                  <g fill="COLOR" stroke="#060D1A" stroke-width="2">
-                    <path d="M32 6 C35 6 36 14 36 24 L58 37 L58 42 L36 35 L36 49 L45 55 L45 59 L32 55 L19 59 L19 55 L28 49 L28 35 L6 42 L6 37 L28 24 C28 14 29 6 32 6 Z"/>
-                  </g>
-                </svg>`,
-          widebody: `<svg xmlns="http://w3.org" width="42" height="42" viewBox="0 0 64 64">
-                      <g fill="COLOR" stroke="#060D1A" stroke-width="2">
-                        <path d="M32 4 C36 4 37 13 37 23 L61 38 L61 44 L37 36 L37 50 L48 57 L48 61 L32 56 L16 61 L16 57 L27 50 L27 36 L3 44 L3 38 L27 23 C27 13 28 4 32 4 Z"/>
-                      </g>
-                    </svg>`,
-          heavy4: `<svg xmlns="http://w3.org" width="44" height="44" viewBox="0 0 64 64">
-                    <g fill="COLOR" stroke="#060D1A" stroke-width="2">
-                      <path d="M32 4 C36 4 37 13 37 22 L62 39 L62 45 L37 36 L37 50 L49 57 L49 61 L32 56 L15 61 L15 57 L27 50 L27 36 L2 45 L2 39 L27 22 C27 13 28 4 32 4 Z"/>
-                      <circle cx="15" cy="35" r="2.5" fill="#FFFFFF"/>
-                      <circle cx="22" cy="31" r="2.5" fill="#FFFFFF"/>
-                      <circle cx="42" cy="31" r="2.5" fill="#FFFFFF"/>
-                      <circle cx="49" cy="35" r="2.5" fill="#FFFFFF"/>
-                    </g>
-                  </svg>`,
-          heli: `<svg xmlns="http://w3.org" width="32" height="32" viewBox="0 0 64 64">
-                  <g fill="COLOR" stroke="#060D1A" stroke-width="2">
-                    <ellipse cx="32" cy="28" rx="8" ry="13"/>
-                    <rect x="30" y="39" width="4" height="17"/>
-                    <line x1="10" y1="14" x2="54" y2="42" stroke="#FFFFFF" stroke-width="2.5"/>
-                    <line x1="54" y1="14" x2="10" y2="42" stroke="#FFFFFF" stroke-width="2.5"/>
-                  </g>
-                </svg>`
-        }};
-
-        function loadSvgIcon(map, name, svgText) {{
-          return new Promise((resolve) => {{
-            const img = new Image();
-            img.onload = () => {{
-              if (!map.hasImage(name)) map.addImage(name, img);
-              resolve();
-            }};
-            img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svgText);
-          }});
-        }}
-
-        const selPlane = planes.find(p => p.hex === routeData.selected_hex) || planes[0];
-
-        const map = new maplibregl.Map({{
-          container: "map",
-          style: "https://cartocdn.com",
-          center: [selPlane.lon, selPlane.lat],
-          zoom: 5.2,
-          renderWorldCopies: false
-        }});
-
-        map.addControl(new maplibregl.NavigationControl(), "top-right");
-
-        function buildGeoJSON() {{
-          return {{
-            type: "FeatureCollection",
-            features: planes.map(p => {{
-              const isSel = p.hex === routeData.selected_hex;
-              const iconKey = (isSel ? "sel_" : "norm_") + p.icon_type;
-              return {{
-                type: "Feature",
-                geometry: {{ type: "Point", coordinates: [p.lon, p.lat] }},
-                properties: {{
-                  ...p,
-                  icon_key: iconKey,
-                  label: p.callsign + " (" + p.type_code + ")"
-                }}
-              }};
-            }})
-          }};
-        }}
-
-        map.on("load", async () => {{
-          for (const [k, rawSvg] of Object.entries(svgShapes)) {{
-            await loadSvgIcon(map, "norm_" + k, rawSvg.replace("COLOR", "#FACC15"));
-            await loadSvgIcon(map, "sel_" + k, rawSvg.replace("COLOR", "#EF4444"));
-          }}
-
-          // Airport Corridor & Forecast Line
-          map.addSource("corridor", {{
-            type: "geojson",
-            data: {{
-              type: "FeatureCollection",
-              features: [
-                {{
-                  type: "Feature",
-                  geometry: {{
-                    type: "LineString",
-                    coordinates: [[routeData.orig.lon, routeData.orig.lat], [routeData.dest.lon, routeData.dest.lat]]
-                  }}
-                }},
-                {{
-                  type: "Feature",
-                  geometry: {{
-                    type: "LineString",
-                    coordinates: [[selPlane.lon, selPlane.lat], [routeData.f30.lon, routeData.f30.lat], [routeData.f60.lon, routeData.f60.lat]]
-                  }}
-                }}
-              ]
-            }}
-          }});
-
-          map.addLayer({{
-            id: "corridor-line",
-            type: "line",
-            source: "corridor",
-            paint: {{ "line-color": "#00D4FF", "line-width": 2, "line-dasharray": [3, 2] }}
-          }});
-
-          // Live Aircraft GeoJSON Layer
-          map.addSource("live-aircraft", {{ type: "geojson", data: buildGeoJSON() }});
-
-          map.addLayer({{
-            id: "aircraft-layer",
-            type: "symbol",
-            source: "live-aircraft",
-            layout: {{
-              "icon-image": ["get", "icon_key"],
-              "icon-rotate": ["get", "heading"],
-              "icon-rotation-alignment": "map",
-              "icon-allow-overlap": true,
-              "text-field": ["get", "label"],
-              "text-size": 11,
-              "text-offset": [0, 1.8],
-              "text-allow-overlap": false
-            }},
-            paint: {{
-              "text-color": "#FEF08A",
-              "text-halo-color": "#060D1A",
-              "text-halo-width": 1.5
-            }}
-          }});
-
-          // Click any aircraft silhouette on map to open live Flightradar24 details popup
-          map.on("click", "aircraft-layer", (e) => {{
-            const props = e.features[0].properties;
-            const coords = e.features[0].geometry.coordinates.slice();
-            new maplibregl.Popup()
-              .setLngLat(coords)
-              .setHTML(
-                `<div style="font-size:13px;font-weight:bold;color:#FACC15;">✈️ ${{props.callsign}} (${{props.type_code}})</div>` +
-                `<div><b>Registration:</b> ${{props.reg}} | <b>Hex:</b> ${{props.hex}}</div>` +
-                `<div><b>Altitude:</b> ${{Number(props.alt_ft).toLocaleString()}} ft</div>` +
-                `<div><b>Ground Speed:</b> ${{props.speed_kts}} kts | <b>Hdg:</b> ${{props.heading}}°</div>` +
-                `<div style="margin-top:5px;color:#38BDF8;font-size:11px;">Select <b>${{props.callsign}}</b> in the box below for +60m Weather Impact</div>`
-              )
-              .addTo(map);
-          }});
-
-          map.on("mouseenter", "aircraft-layer", () => {{ map.getCanvas().style.cursor = "pointer"; }});
-          map.on("mouseleave", "aircraft-layer", () => {{ map.getCanvas().style.cursor = ""; }});
-
-          // Smoothly update ONLY the aircraft coordinates every 1 second without reloading the map!
-          setInterval(() => {{
-            planes.forEach(p => {{
-              if (p.speed_kts > 0) {{
-                const distKm = (p.speed_kts * 1.852) / 3600.0;
-                const brng = p.heading * Math.PI / 180;
-                const lat1 = p.lat * Math.PI / 180;
-                const lon1 = p.lon * Math.PI / 180;
-                const R = 6371.0;
-                const lat2 = Math.asin(Math.sin(lat1)*Math.cos(distKm/R) + Math.cos(lat1)*Math.sin(distKm/R)*Math.cos(brng));
-                const lon2 = lon1 + Math.atan2(Math.sin(brng)*Math.sin(distKm/R)*Math.cos(lat1), Math.cos(distKm/R) - Math.sin(lat1)*Math.sin(lat2));
-                p.lat = lat2 * 180 / Math.PI;
-                p.lon = lon2 * 180 / Math.PI;
-              }}
-            }});
-            map.getSource("live-aircraft").setData(buildGeoJSON());
-          }}, 1000);
-        }});
-      </script>
-    </body>
-    </html>
-    """
-
-    components.html(radar_html, height=430)
-
-    # SELECTION BOX BELOW THE MAP + FULL AIRCRAFT DETAILS CARD
-    st.markdown("#### 🎯 SELECTED AIRCRAFT INSPECTOR & UPCOMING PATH WEATHER")
-    live_planes_df["display_label"] = live_planes_df.apply(
-        lambda r: f"✈️ {r['callsign']} — Aircraft: {r['type_code']} ({r['icon_type'].upper()}) | Reg: {r['reg']} | Alt: {r['alt_ft']:,} ft | Speed: {r['speed_kts']} kts",
-        axis=1
-    )
-    current_idx = hex_list.index(st.session_state.tracked_hex)
-
-    chosen_label = st.selectbox(
-        "Select Aircraft from Sector Radar to Highlight Red & Forecast Upcoming Weather:",
-        live_planes_df["display_label"].tolist(),
-        index=current_idx,
-        key="aircraft_inspector_box"
-    )
-    chosen_hex = live_planes_df[live_planes_df["display_label"] == chosen_label].iloc[0]["hex"]
-    if chosen_hex != st.session_state.tracked_hex:
-        st.session_state.tracked_hex = chosen_hex
-        st.rerun()
-
-    wx_now = fetch_live_airport_weather(selected_ac["lat"], selected_ac["lon"])
-    wx_30 = fetch_live_airport_weather(future_30_pos[0], future_30_pos[1])
-    wx_60 = fetch_live_airport_weather(future_60_pos[0], future_60_pos[1])
-    ahead_severity = classify_weather_severity(wx_30, wx_60)
-    weather = ahead_severity
-
-    d_col1, d_col2, d_col3, d_col4 = st.columns(4)
-    with d_col1:
-        st.markdown(f"""
-        <div class="telemetry-card" style="border-left: 4px solid #EF4444;">
-            <div class="telemetry-label">✈️ CALLSIGN & AIRFRAME</div>
-            <div class="telemetry-value">{selected_ac['callsign']}</div>
-            <div class="telemetry-sub">Type: <b>{selected_ac['type_code']}</b> ({selected_ac['icon_type'].upper()}) • Reg: <b>{selected_ac['reg']}</b></div>
-        </div>
-        """, unsafe_allow_html=True)
-    with d_col2:
-        st.markdown(f"""
-        <div class="telemetry-card" style="border-left: 4px solid #FACC15;">
-            <div class="telemetry-label">🧭 LIVE FLIGHT TELEMETRY</div>
-            <div class="telemetry-value">{selected_ac['alt_ft']:,} ft</div>
-            <div class="telemetry-sub">Speed: <b>{selected_ac['speed_kts']} kts</b> • Hdg: <b>{selected_ac['heading']}°</b></div>
-        </div>
-        """, unsafe_allow_html=True)
-    with d_col3:
-        st.markdown(f"""
-        <div class="telemetry-card" style="border-left: 4px solid #38BDF8;">
-            <div class="telemetry-label">🌦️ CURRENT WX BELOW PLANE</div>
-            <div class="telemetry-value">{wx_now['temp']}°C | {wx_now['wind']} km/h</div>
-            <div c
-# ---------------------------------------------------------
-# 7. AI WEATHER IMPACT & FINANCIAL COST ENGINE (INR)
-# ---------------------------------------------------------
-input_df = pd.DataFrame([{
-    "haul_type": haul_type,
-    "aircraft": aircraft,
-    "weather": weather,
-    "time_of_day": time_of_day,
-    "passengers": passengers
-}])
-
-input_encoded = pd.get_dummies(input_df).reindex(columns=feature_cols, fill_value=0)
-weather_risk_prob = clf_model.predict_proba(input_encoded)[0][1] * 100
-holding_minutes = int(round(reg_model.predict(input_encoded)[0]))
-
-aircraft_burn_rate = {
-    "ATR 72": 1100,
-    "Airbus A320": 1850,
-    "Boeing 737": 1950,
-    "Boeing 777": 4200,
-    "Airbus A350": 4500
-}[aircraft]
-
-fuel_crew_cost = holding_minutes * aircraft_burn_rate
-ripple_cost = fuel_crew_cost * 0.30 if time_of_day in ["Morning Peak", "Evening Peak"] else 0
-
-meal_rate = 750 if is_international else 350
-comp_rate = 18000 if is_international else 4500
-hotel_rate = 11000 if is_international else 5000
-
-meal_cost = (passengers * meal_rate) if holding_minutes >= 120 else 0
-compensation_cost = (passengers * comp_rate) if holding_minutes >= 180 else 0
-hotel_cost = (passengers * hotel_rate) if holding_minutes >= 360 else 0
-
-total_financial_loss = fuel_crew_cost + ripple_cost + meal_cost + compensation_cost + hotel_cost
-
-# ---------------------------------------------------------
-# 8. KPI METRICS & VISUALIZATIONS
-# ---------------------------------------------------------
-col1, col2, col3 = st.columns(3)
-
-col1.metric(
-    label="Weather Disruption Risk",
-    value=f"{weather_risk_prob:.1f}%",
-    delta="Severe Weather Alert" if weather_risk_prob >= 65 else "Normal WX Risk",
-    delta_color="inverse"
-)
-
-col2.metric(
-    label="Est. Holding / Turnaround Impact",
-    value=f"{holding_minutes} mins",
-    delta="CAT-III / Diversion Risk" if holding_minutes >= 120 else "Standard Spacing",
-    delta_color="inverse"
-)
-
-col3.metric(
-    label="Weather-Induced Financial Exposure",
-    value=f"₹ {total_financial_loss:,.0f}",
-    delta="Passenger Care Active" if holding_minutes >= 120 else "Fuel & Crew Only",
-    delta_color="inverse"
-)
-
-st.divider()
-
-left_col, right_col = st.columns([1.4, 1])
-
-with left_col:
-    st.markdown("#### 📊 FINANCIAL EXPOSURE BY AVIATION COST CATEGORY")
-    cost_df = pd.DataFrame({
-        "Expense Category": [
-            "Holding Fuel & Crew Burn",
-            "Hub Schedule Ripple",
-            "Passenger Meals (2+ Hrs)",
-            "Rebooking / Diversion (3+ Hrs)",
-            "Overnight Hotel Care (6+ Hrs)"
-        ],
-        "Cost (INR)": [fuel_crew_cost, ripple_cost, meal_cost, compensation_cost, hotel_cost]
-    })
-
-    fig = px.bar(
-        cost_df,
-        x="Expense Category",
-        y="Cost (INR)",
-        text_auto=".2s",
-        color="Expense Category",
-        color_discrete_sequence=["#00D4FF", "#38BDF8", "#F59E0B", "#F97316", "#EF4444"]
-    )
-    fig.update_layout(
-        showlegend=False,
-        yaxis_title="Estimated Loss (₹ INR)",
-        xaxis_title="",
-        paper_bgcolor="rgba(11, 27, 52, 0.6)",
-        plot_bgcolor="rgba(11, 27, 52, 0.6)",
-        font=dict(color="#E6F1FF")
-    )
-    st.plotly_chart(fig, use_container_width=True)
-
-with right_col:
-    st.markdown("#### 🧠 OCC DISPATCH & EXECUTIVE ADVISORY")
-    if holding_minutes < 60:
-        st.success(
-            f"**CLEAR DISPATCH ({airline_name}):** Standard ATF fuel uplift and flight plan approved for "
-            f"**{orig_info['iata']}–{dest_info['iata']}**. Minimal weather cost exposure."
-        )
-    elif holding_minutes < 120:
-        st.warning(
-            "**MODERATE WX ADVISORY:** Carry contingency holding fuel (ATF). "
-            "Expedite gate turnaround to avoid crossing the **120-minute passenger care threshold** "
-            f"(+₹ {passengers * meal_rate:,.0f})."
-        )
-    elif holding_minutes < 180:
-        st.error(
-            "**ADVERSE WX ALERT:** High probability of airborne holding or low-visibility approach delays. "
-            "Load alternate airport diversion fuel and prepare vouchers before hitting the "
-            f"**180-minute rebooking penalty** (+₹ {passengers * comp_rate:,.0f})."
-        )
-    else:
-        st.error(
-            "**CRITICAL DISRUPTION / GROUND STOP:** High risk of runway closure or diversion. "
-            "OCC should delay pushback at origin (ground-stop) to save airborne holding fuel "
-            "and block crew/passenger hotels early."
-        )
-
-    st.info(
-        f"**AIRCRAFT UNIT ECONOMICS:** Holding or idling a **{aircraft}** on a "
-        f"**{distance_km:,} km** sector burns **₹ {aircraft_burn_rate:,}/min** in extra ATF fuel and crew hours."
-    )
+        const
