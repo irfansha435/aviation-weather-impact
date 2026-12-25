@@ -149,25 +149,34 @@ def calculate_distance_km(lat1, lon1, lat2, lon2):
     return int(round(R * c))
 
 @st.cache_data(ttl=600)
+@st.cache_data(ttl=300)
 def fetch_live_airport_weather(lat, lon):
-    url = (
-        f"https://" + "api." + "open-meteo.com?" + "/v1?forecast?"
-        f"latitude={lat}&longitude={lon}"
-        f"&current=temperature_2m,precipitation,weather_code,wind_speed_10m,visibility"
-    )
+    base = "https://" + "api." + "open-meteo.com" + "/v1/forecast"
+    params = {
+        "latitude": lat,
+        "longitude": lon,
+        "current": "temperature_2m,precipitation,weather_code,wind_speed_10m,cloud_cover"
+    }
     try:
-        res = requests.get(url, timeout=5)
+        res = requests.get(base, params=params, timeout=10)
         res.raise_for_status()
         current = res.json().get("current", {})
+
+        # Estimate runway visibility from live cloud cover & precipitation
+        precip = float(current.get("precipitation") or 0.0)
+        clouds = float(current.get("cloud_cover") or 20.0)
+        est_vis = 800.0 if precip > 5.0 else (2800.0 if precip > 1.0 else (6000.0 if clouds > 85 else 10000.0))
+
         return {
-            "temp": current.get("temperature_2m", 26.0),
-            "precip": current.get("precipitation", 0.0),
-            "wind": current.get("wind_speed_10m", 10.0),
-            "visibility": current.get("visibility", 10000.0),
-            "code": current.get("weather_code", 0),
+            "temp": float(current.get("temperature_2m") or 26.0),
+            "precip": precip,
+            "wind": float(current.get("wind_speed_10m") or 10.0),
+            "visibility": est_vis,
+            "code": int(current.get("weather_code") or 0),
             "status": "LIVE METEO FEED"
         }
-    except Exception:
+    except Exception as e:
+        st.warning(f"Weather API error: {e}")
         return {
             "temp": 27.0, "precip": 0.0, "wind": 12.0,
             "visibility": 8000.0, "code": 0, "status": "STANDBY METEO"
