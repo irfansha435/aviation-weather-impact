@@ -347,11 +347,55 @@ else:
     )
 
 # ---------------------------------------------------------
-# 6. LIVE METAR TELEMETRY CARDS + FLIGHT PATH RADAR MAP
+# 6. LIVE AIRCRAFT RADAR API + METAR TELEMETRY + ROUTE MAP
 # ---------------------------------------------------------
+@st.cache_data(ttl=60)
+def fetch_live_aircraft_in_corridor(lat1, lon1, lat2, lon2):
+    # Create a bounding box around the route (clamped to max 18 deg span for fast API response)
+    mid_lat, mid_lon = (lat1 + lat2) / 2, (lon1 + lon2) / 2
+    lat_span = min(max(abs(lat1 - lat2) / 2 + 2.5, 3.0), 9.0)
+    lon_span = min(max(abs(lon1 - lon2) / 2 + 2.5, 3.0), 9.0)
+
+    lamin, lamax = round(mid_lat - lat_span, 3), round(mid_lat + lat_span, 3)
+    lomin, lomax = round(mid_lon - lon_span, 3), round(mid_lon + lon_span, 3)
+
+    url = "https://" + "opensky-network.org" + "/api/states/all"
+    params = {"lamin": lamin, "lomin": lomin, "lamax": lamax, "lomax": lomax}
+
+    try:
+        res = requests.get(url, params=params, timeout=10)
+        res.raise_for_status()
+        states = res.json().get("states") or []
+        aircraft_list = []
+        for s in states[:40]:  # Limit to 40 live aircraft for smooth rendering
+            callsign = (s[1] or "").strip() or s[0].upper()
+            lon, lat = s[5], s[6]
+            on_ground = s[8]
+            if lat is not None and lon is not None and not on_ground:
+                alt_ft = int(round((s[7] or 0) * 3.28084))
+                speed_kts = int(round((s[9] or 0) * 1.94384))
+                heading = int(round(s[10] or 0))
+                aircraft_list.append({
+                    "icao24": s[0],
+                    "callsign": callsign,
+                    "origin_country": s[2],
+                    "lon": lon,
+                    "lat": lat,
+                    "alt_ft": alt_ft,
+                    "speed_kts": speed_kts,
+                    "heading": heading
+                })
+        return pd.DataFrame(aircraft_list), "LIVE ADS-B RADAR"
+    except Exception:
+        return pd.DataFrame(), "RADAR STANDBY"
+
+live_planes_df, radar_status = fetch_live_aircraft_in_corridor(
+    orig_info["lat"], orig_info["lon"], dest_info["lat"], dest_info["lon"]
+)
+
 sector_type = "INTERNATIONAL SECTOR" if is_international else "DOMESTIC SECTOR"
 st.markdown(
-    f"#### 📡 FLIGHT PLAN & METAR TELEMETRY: `{orig_info['iata']}` ➔ `{dest_info['iata']}` "
+    f"#### 📡 FLIGHT PLAN, LIVE ADS-B RADAR & METAR TELEMETRY: `{orig_info['iata']}` ➔ `{dest_info['iata']}` "
     f"• `{distance_km:,} KM` • `{sector_type}`"
 )
 
@@ -382,30 +426,54 @@ with t_col2:
     """, unsafe_allow_html=True)
 
 with t_col3:
-    mode_tag = "LIVE SATELLITE / API" if use_live_weather else "SIMULATED STRESS-TEST"
+    mode_tag = "LIVE OPEN-METEO API" if use_live_weather else "SIMULATED STRESS-TEST"
     st.markdown(f"""
     <div class="telemetry-card" style="border-color: #38BDF8;">
-        <div class="telemetry-label">🌩️ ACTIVE ROUTE WEATHER STATUS</div>
+        <div class="telemetry-label">🌩️ ACTIVE ROUTE WX • {radar_status}</div>
         <div class="telemetry-value" style="color: #38BDF8;">{weather}</div>
-        <div class="telemetry-sub">Carrier: <b>{airline_name}</b> • {mode_tag}</div>
+        <div class="telemetry-sub">Carrier: <b>{airline_name}</b> • {len(live_planes_df)} Airborne Flights</div>
     </div>
     """, unsafe_allow_html=True)
 
-# Interactive Flight Route Radar Map
+# Interactive Flight Route + Live Airborne Aircraft Radar Map
 mid_lat = (orig_info["lat"] + dest_info["lat"]) / 2
 mid_lon = (orig_info["lon"] + dest_info["lon"]) / 2
-zoom_level = 4.2 if distance_km < 1600 else (2.5 if distance_km < 4500 else 1.4)
+zoom_level = 4.2 if distance_km < 1600 else (2.5 if distance_km < 4500 else 1.6)
 
 map_fig = go.Figure()
+
+# 1. Planned Route Line & Airport Endpoints
 map_fig.add_trace(go.Scattermap(
     mode="lines+markers",
     lon=[orig_info["lon"], dest_info["lon"]],
     lat=[orig_info["lat"], dest_info["lat"]],
-    marker=dict(size=12, color=["#00D4FF", "#F59E0B"]),
+    marker=dict(size=13, color=["#00D4FF", "#F59E0B"]),
     line=dict(width=3, color="#00D4FF"),
+    name="Planned Sector",
     text=[f"DEP: {orig_info['iata']} ({orig_info['city']})", f"ARR: {dest_info['iata']} ({dest_info['city']})"],
     hoverinfo="text"
 ))
+
+# 2. Live Airborne Aircraft Blips from OpenSky ADS-B
+if not live_planes_df.empty:
+    hover_labels = [
+        f"✈️ {row['callsign']} ({row['origin_country']})<br>"
+        f"Alt: {row['alt_ft']:,} ft | Speed: {row['speed_kts']} kts | Hdg: {row['heading']}°"
+        for _, row in live_planes_df.iterrows()
+    ]
+    map_fig.add_trace(go.Scattermap(
+        mode="markers+text",
+        lon=live_planes_df["lon"],
+        lat=live_planes_df["lat"],
+        marker=dict(size=10, color="#10B981"),
+        text=live_planes_df["callsign"],
+        textposition="top center",
+        textfont=dict(size=10, color="#A7F3D0"),
+        name="Live Airborne Traffic",
+        hovertext=hover_labels,
+        hoverinfo="text"
+    ))
+
 map_fig.update_layout(
     map=dict(
         style="carto-darkmatter",
@@ -413,11 +481,28 @@ map_fig.update_layout(
         zoom=zoom_level
     ),
     margin=dict(l=0, r=0, t=8, b=0),
-    height=240,
-    paper_bgcolor="rgba(0,0,0,0)"
+    height=320,
+    paper_bgcolor="rgba(0,0,0,0)",
+    legend=dict(orientation="h", yanchor="bottom", y=0.02, xanchor="left", x=0.01, font=dict(color="#E6F1FF"))
 )
 st.plotly_chart(map_fig, use_container_width=True)
 
+# Live Aircraft Inspector Bar
+if not live_planes_df.empty:
+    selected_callsign = st.selectbox(
+        "🛰️ Inspect Live Airborne Aircraft in Sector (Real-Time ADS-B Transponder):",
+        live_planes_df["callsign"].tolist()
+    )
+    ac_row = live_planes_df[live_planes_df["callsign"] == selected_callsign].iloc[0]
+    ac_weather = fetch_live_airport_weather(ac_row["lat"], ac_row["lon"])
+    st.info(
+        f"**LIVE TRANSPONDER `{ac_row['callsign']}` (ICAO24: `{ac_row['icao24']}` | {ac_row['origin_country']})** — "
+        f"Position: `{ac_row['lat']:.2f}°, {ac_row['lon']:.2f}°` | Altitude: **`{ac_row['alt_ft']:,} ft`** | "
+        f"Ground Speed: **`{ac_row['speed_kts']} kts`** | Heading: **`{ac_row['heading']}°`** | "
+        f"En-Route Weather Below: **`{ac_weather['temp']}°C, Wind {ac_weather['wind']} km/h`**"
+    )
+else:
+    st.caption("ℹ️ No active ADS-B transponders returned in this sector right now (or OpenSky anonymous rate limit reached—refreshes every 60s).")
 # ---------------------------------------------------------
 # 7. AI WEATHER IMPACT & FINANCIAL COST ENGINE (INR)
 # ---------------------------------------------------------
