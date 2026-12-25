@@ -1,13 +1,28 @@
-import streamlit as st
-import pandas as pd
-import numpy as np
-import requests
-import airportsdata
+import html
 import json
-import streamlit.components.v1 as components
+import logging
+from concurrent.futures import ThreadPoolExecutor
 from math import radians, sin, cos, sqrt, atan2
-from sklearn.ensemble import RandomForestRegressor, RandomForestClassifier
+
+import airportsdata
+import numpy as np
+import pandas as pd
 import plotly.express as px
+import requests
+import streamlit as st
+import streamlit.components.v1 as components
+from sklearn.ensemble import RandomForestRegressor, RandomForestClassifier
+
+logger = logging.getLogger(__name__)
+
+OPEN_METEO_URL = "https://api.open-meteo.com/v1/forecast"
+ADSB_ENDPOINTS = ("https://api.adsb.lol/v2/point", "https://api.adsb.one/v2/point")
+LEAFLET_JS = "https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+LEAFLET_CSS = "https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+TILE_URL = "https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png"
+SVG_NS = "http://www.w3.org/2000/svg"
+
+esc = html.escape
 
 # ---------------------------------------------------------
 # 1. PAGE SETUP & AVIATION COCKPIT / OCC CUSTOM CSS THEME
@@ -111,7 +126,7 @@ def load_global_airports():
     iata_db = airportsdata.load("IATA")
     airport_dict = {}
     for code, info in iata_db.items():
-        if info.get("iata") and info.get("lat") and info.get("lon"):
+        if info.get("iata") and info.get("lat") is not None and info.get("lon") is not None:
             label = f"{code} — {info['name']} ({info['city']}, {info['country']})"
             airport_dict[label] = {
                 "iata": code,
@@ -137,37 +152,50 @@ def calculate_distance_km(lat1, lon1, lat2, lon2):
     dlat = radians(lat2 - lat1)
     dlon = radians(lon2 - lon1)
     a = sin(dlat / 2)**2 + cos(radians(lat1)) * cos(radians(lat2)) * sin(dlon / 2)**2
+    a = min(1.0, max(0.0, a))
     c = 2 * atan2(sqrt(a), sqrt(1 - a))
     return int(round(R * c))
 
+def _standby_weather():
+    return {
+        "temp": 27.0, "precip": 0.0, "wind": 12.0,
+        "visibility": 8000.0, "code": 0, "status": "STANDBY METEO"
+    }
+
 @st.cache_data(ttl=300)
-def fetch_live_airport_weather(lat, lon):
-    base = "https://" + "api." + "open-meteo.com" + "/v1/forecast"
+def _fetch_open_meteo(lat, lon):
+    # Exceptions propagate here and are NOT cached by Streamlit.
     params = {
         "latitude": lat,
         "longitude": lon,
         "current": "temperature_2m,precipitation,weather_code,wind_speed_10m,cloud_cover"
     }
+    res = requests.get(OPEN_METEO_URL, params=params, timeout=10)
+    res.raise_for_status()
+    current = res.json()["current"]
+
+    def num(key, default):
+        value = current.get(key)
+        return default if value is None else float(value)
+
+    precip = num("precipitation", 0.0)
+    clouds = num("cloud_cover", 20.0)
+    est_vis = 800.0 if precip > 5.0 else (2800.0 if precip > 1.0 else (6000.0 if clouds > 85 else 10000.0))
+    return {
+        "temp": num("temperature_2m", 26.0),
+        "precip": precip,
+        "wind": num("wind_speed_10m", 10.0),
+        "visibility": est_vis,
+        "code": int(num("weather_code", 0)),
+        "status": "LIVE METEO FEED"
+    }
+
+def fetch_live_airport_weather(lat, lon):
     try:
-        res = requests.get(base, params=params, timeout=10)
-        res.raise_for_status()
-        current = res.json().get("current", {})
-        precip = float(current.get("precipitation") or 0.0)
-        clouds = float(current.get("cloud_cover") or 20.0)
-        est_vis = 800.0 if precip > 5.0 else (2800.0 if precip > 1.0 else (6000.0 if clouds > 85 else 10000.0))
-        return {
-            "temp": float(current.get("temperature_2m") or 26.0),
-            "precip": precip,
-            "wind": float(current.get("wind_speed_10m") or 10.0),
-            "visibility": est_vis,
-            "code": int(current.get("weather_code") or 0),
-            "status": "LIVE METEO FEED"
-        }
-    except Exception:
-        return {
-            "temp": 27.0, "precip": 0.0, "wind": 12.0,
-            "visibility": 8000.0, "code": 0, "status": "STANDBY METEO"
-        }
+        return _fetch_open_meteo(lat, lon)
+    except (requests.RequestException, KeyError, TypeError, ValueError) as exc:
+        logger.warning("Open-Meteo lookup failed for %s,%s: %s", lat, lon, exc)
+        return _standby_weather()
 
 def classify_weather_severity(orig_w, dest_w):
     min_vis = min(orig_w["visibility"], dest_w["visibility"])
@@ -189,7 +217,7 @@ def classify_weather_severity(orig_w, dest_w):
 # ---------------------------------------------------------
 @st.cache_resource
 def train_ai_models():
-    np.random.seed(42)
+    rng = np.random.default_rng(42)
     n_samples = 3000
 
     haul_types = ["Short-Haul (<1,500 km)", "Medium-Haul (1,500–4,000 km)", "Long-Haul (>4,000 km)"]
@@ -203,14 +231,14 @@ def train_ai_models():
     times = ["Afternoon", "Late Night", "Morning Peak", "Evening Peak"]
 
     data = pd.DataFrame({
-        "haul_type": np.random.choice(haul_types, n_samples),
-        "aircraft": np.random.choice(aircrafts, n_samples),
-        "weather": np.random.choice(weathers, n_samples, p=[0.45, 0.25, 0.20, 0.10]),
-        "time_of_day": np.random.choice(times, n_samples),
-        "passengers": np.random.randint(50, 350, n_samples)
+        "haul_type": rng.choice(haul_types, n_samples),
+        "aircraft": rng.choice(aircrafts, n_samples),
+        "weather": rng.choice(weathers, n_samples, p=[0.45, 0.25, 0.20, 0.10]),
+        "time_of_day": rng.choice(times, n_samples),
+        "passengers": rng.integers(50, 350, n_samples)
     })
 
-    base_impact = np.random.normal(10, 6, n_samples)
+    base_impact = rng.normal(10, 6, n_samples)
     weather_impact = data["weather"].map({
         "Clear VFR Conditions": 0,
         "Strong Crosswinds / ATC Spacing": 45,
@@ -229,7 +257,7 @@ def train_ai_models():
         "Long-Haul (>4,000 km)": 20
     })
 
-    noise = np.random.normal(0, 18, n_samples)
+    noise = rng.normal(0, 18, n_samples)
     disruption_mins = np.clip(base_impact + weather_impact + time_impact + haul_impact + noise, 0, 480)
     high_risk = (disruption_mins >= 30).astype(int)
 
@@ -278,7 +306,7 @@ with st.sidebar.form(key="flight_search_form"):
         AIRPORT_LABELS,
         index=default_dest
     )
-    search_clicked = st.form_submit_button(
+    st.form_submit_button(
         "🔍 Search Flight & Live Weather",
         use_container_width=True,
         type="primary"
@@ -286,6 +314,10 @@ with st.sidebar.form(key="flight_search_form"):
 
 orig_info = GLOBAL_AIRPORTS[orig_label]
 dest_info = GLOBAL_AIRPORTS[dest_label]
+
+if orig_label == dest_label:
+    st.sidebar.error("Departure and arrival airports must be different.")
+    st.stop()
 
 distance_km = calculate_distance_km(
     orig_info["lat"], orig_info["lon"],
@@ -314,8 +346,15 @@ dest_weather = fetch_live_airport_weather(dest_info["lat"], dest_info["lon"])
 weather = classify_weather_severity(orig_weather, dest_weather)
 
 # ---------------------------------------------------------
-# 6. FLIGHTRADAR24-STYLE GPU RADAR (CUSTOM AIRCRAFT ICONS + SMOOTH MOTION)
+# 6. FLIGHTRADAR24-STYLE LEAFLET RADAR (ATR / A320 / B777 ICONS)
 # ---------------------------------------------------------
+def script_safe_json(obj):
+    """JSON that is safe to embed inside an HTML <script> block."""
+    return (json.dumps(obj)
+            .replace("<", "\\u003c")
+            .replace(">", "\\u003e")
+            .replace("&", "\\u0026"))
+
 def project_future_position(lat, lon, speed_kts, heading_deg, minutes_ahead):
     if speed_kts <= 0 or minutes_ahead <= 0:
         return lat, lon
@@ -347,27 +386,32 @@ def classify_airframe_icon(type_code):
     else:
         return "a320"
 
+def _query_adsb_point(base_ep, qlat, qlon):
+    url = f"{base_ep}/{qlat:.4f}/{qlon:.4f}/250"
+    try:
+        res = requests.get(url, timeout=6)
+        res.raise_for_status()
+        return res.json().get("ac") or []
+    except (requests.RequestException, ValueError) as exc:
+        logger.warning("ADS-B query failed for %s: %s", url, exc)
+        return []
+
 @st.cache_data(ttl=45)
 def fetch_live_aircraft_adsb(lat1, lon1, lat2, lon2):
     mid_lat, mid_lon = (lat1 + lat2) / 2, (lon1 + lon2) / 2
     query_points = [(lat1, lon1), (mid_lat, mid_lon), (lat2, lon2)]
-    seen_hex = set()
-    aircraft_list = []
 
-    endpoints = [
-        "https://" + "api." + "adsb.lol" + "/v2/point",
-        "https://" + "api." + "adsb.one" + "/v2/point"
-    ]
+    for base_ep in ADSB_ENDPOINTS:
+        with ThreadPoolExecutor(max_workers=len(query_points)) as pool:
+            batches = list(pool.map(
+                lambda q: _query_adsb_point(base_ep, q[0], q[1]), query_points
+            ))
 
-    for base_ep in endpoints:
-        for qlat, qlon in query_points:
-            url = f"{base_ep}/{qlat:.4f}/{qlon:.4f}/250"
-            try:
-                res = requests.get(url, timeout=6)
-                if res.status_code != 200:
-                    continue
-                ac_data = res.json().get("ac") or []
-                for a in ac_data:
+        seen_hex = set()
+        aircraft_list = []
+        for ac_data in batches:
+            for a in ac_data:
+                try:
                     hex_id = a.get("hex")
                     lat = a.get("lat")
                     lon = a.get("lon")
@@ -376,10 +420,9 @@ def fetch_live_aircraft_adsb(lat1, lon1, lat2, lon2):
                         continue
                     if alt == "ground" or alt is None:
                         continue
-                    seen_hex.add(hex_id)
                     callsign = (a.get("flight") or "").strip() or hex_id.upper()
                     t_code = (a.get("t") or "A320").upper()
-                    aircraft_list.append({
+                    record = {
                         "hex": hex_id.upper(),
                         "callsign": callsign,
                         "reg": a.get("r") or "N/A",
@@ -390,9 +433,12 @@ def fetch_live_aircraft_adsb(lat1, lon1, lat2, lon2):
                         "alt_ft": int(float(alt)),
                         "speed_kts": int(round(float(a.get("gs") or 0))),
                         "heading": int(round(float(a.get("track") or 0)))
-                    })
-            except Exception:
-                continue
+                    }
+                except (AttributeError, TypeError, ValueError):
+                    continue
+                seen_hex.add(hex_id)
+                aircraft_list.append(record)
+
         if aircraft_list:
             return pd.DataFrame(aircraft_list[:75]), "LIVE ADS-B RADAR"
 
@@ -412,8 +458,8 @@ t_col1, t_col2, t_col3 = st.columns([1, 1, 1.1])
 with t_col1:
     st.markdown(f"""
     <div class="telemetry-card">
-        <div class="telemetry-label">🛫 DEPARTURE ({orig_info['iata']}) — {orig_weather['status']}</div>
-        <div class="telemetry-value">{orig_info['city']}, {orig_info['country']}</div>
+        <div class="telemetry-label">🛫 DEPARTURE ({esc(orig_info['iata'])}) — {esc(orig_weather['status'])}</div>
+        <div class="telemetry-value">{esc(orig_info['city'])}, {esc(orig_info['country'])}</div>
         <div class="telemetry-sub">
             🌡️ {orig_weather['temp']}°C &nbsp;|&nbsp; 💨 {orig_weather['wind']} km/h &nbsp;|&nbsp;
             🌧️ {orig_weather['precip']} mm &nbsp;|&nbsp; 👁️ {orig_weather['visibility']/1000:.1f} km VIS
@@ -424,8 +470,8 @@ with t_col1:
 with t_col2:
     st.markdown(f"""
     <div class="telemetry-card">
-        <div class="telemetry-label">🛬 ARRIVAL ({dest_info['iata']}) — {dest_weather['status']}</div>
-        <div class="telemetry-value">{dest_info['city']}, {dest_info['country']}</div>
+        <div class="telemetry-label">🛬 ARRIVAL ({esc(dest_info['iata'])}) — {esc(dest_weather['status'])}</div>
+        <div class="telemetry-value">{esc(dest_info['city'])}, {esc(dest_info['country'])}</div>
         <div class="telemetry-sub">
             🌡️ {dest_weather['temp']}°C &nbsp;|&nbsp; 💨 {dest_weather['wind']} km/h &nbsp;|&nbsp;
             🌧️ {dest_weather['precip']} mm &nbsp;|&nbsp; 👁️ {dest_weather['visibility']/1000:.1f} km VIS
@@ -437,14 +483,14 @@ with t_col3:
     st.markdown(f"""
     <div class="telemetry-card" style="border-color: #38BDF8;">
         <div class="telemetry-label">🌩️ ACTIVE ROUTE WX • LIVE RADAR</div>
-        <div class="telemetry-value" style="color: #38BDF8;">{weather}</div>
-        <div class="telemetry-sub">Carrier: <b>{airline_name}</b> • ZERO-FLICKER RADAR</div>
+        <div class="telemetry-value" style="color: #38BDF8;">{esc(weather)}</div>
+        <div class="telemetry-sub">Carrier: <b>{esc(airline_name)}</b> • ZERO-FLICKER RADAR</div>
     </div>
     """, unsafe_allow_html=True)
 
 r_col1, r_col2 = st.columns([3.2, 1])
 with r_col1:
-    st.caption("✈️ **Smooth GPU Radar Active:** Only aircraft icons glide across the map in real time (ATR turboprops, A320/B737 narrowbodies, and B777/A350 widebodies). Click any plane on the map for instant telemetry, or pick it in the box below for +60m weather forecasting.")
+    st.caption("✈️ **Smooth Live Radar:** Only aircraft silhouettes glide across the map in real time (ATR turboprops, A320/B737 narrowbodies, and B777/A350 widebodies). Click any plane on the map for instant telemetry, or pick it in the box below for +60m weather forecasting.")
 with r_col2:
     if st.button("🔄 Sync Live ADS-B Feed", use_container_width=True):
         fetch_live_aircraft_adsb.clear()
@@ -468,8 +514,8 @@ if not live_planes_df.empty:
         selected_ac["lat"], selected_ac["lon"], selected_ac["speed_kts"], selected_ac["heading"], 60
     )
 
-    planes_json = json.dumps(live_planes_df.to_dict(orient="records"))
-    route_json = json.dumps({
+    planes_json = script_safe_json(live_planes_df.to_dict(orient="records"))
+    route_json = script_safe_json({
         "orig": {"lat": orig_info["lat"], "lon": orig_info["lon"], "iata": orig_info["iata"]},
         "dest": {"lat": dest_info["lat"], "lon": dest_info["lon"], "iata": dest_info["iata"]},
         "selected_hex": selected_ac["hex"],
@@ -477,182 +523,9 @@ if not live_planes_df.empty:
         "f60": {"lat": future_60_pos[0], "lon": future_60_pos[1]}
     })
 
-    maplibre_js = "https://" + "unpkg.com" + "/maplibre-gl@4.7.1/dist/maplibre-gl.js"
-    maplibre_css = "https://" + "unpkg.com" + "/maplibre-gl@4.7.1/dist/maplibre-gl.css"
-    dark_style_url = "https://" + "a.basemaps." + "cartocdn.com" + "/dark_all/{z}/{x}/{y}.png"
-    svg_ns = "http://" + "www.w3.org" + "/2000/svg"
-
-leaflet_js = "https://" + "unpkg.com" + "/leaflet@1.9.4/dist/leaflet.js"
-leaflet_css = "https://" + "unpkg.com" + "/leaflet@1.9.4/dist/leaflet.css"
-tile_url = "https://" + "{s}.basemaps." + "cartocdn.com" + "/dark_all/{z}/{x}/{y}{r}.png"
-svg_ns = "http://" + "www.w3.org" + "/2000/svg"
-
-radar_html = """
-    <!DOCTYPE html>
-    <html>
-    <head>
-      <meta charset="utf-8" />
-      <link rel="stylesheet" href="__LEAFLET_CSS__" />
-      <script src="__LEAFLET_JS__"></script>
-      <style>
-        body { margin: 0; padding: 0; background: #060D1A; font-family: sans-serif; }
-        #map { width: 100%; height: 420px; border-radius: 10px; border: 1px solid rgba(0, 212, 255, 0.35); background: #081224; }
-        .leaflet-popup-content-wrapper {
-          background: rgba(8, 18, 36, 0.96);
-          color: #F8FAFC;
-          border: 1px solid #FACC15;
-          border-radius: 8px;
-          box-shadow: 0 4px 16px rgba(0,0,0,0.65);
-        }
-        .leaflet-popup-tip { background: #FACC15; }
-        .plane-label {
-          color: #FEF08A;
-          font-size: 10px;
-          font-weight: 700;
-          text-shadow: 1px 1px 2px #000, -1px -1px 2px #000;
-          white-space: nowrap;
-          text-align: center;
-          margin-top: -4px;
-        }
-        .legend-bar {
-          position: absolute; bottom: 10px; left: 10px; z-index: 1000;
-          background: rgba(8, 18, 36, 0.9); color: #E6F1FF;
-          padding: 6px 12px; border-radius: 6px; font-size: 11px;
-          border: 1px solid rgba(56, 189, 248, 0.35);
-        }
-      </style>
-    </head>
-    <body>
-      <div id="map"></div>
-      <div class="legend-bar">
-        🟡 <b>ATR / A320 / B777</b> Live Silhouettes &nbsp;|&nbsp; 🔴 <b>Selected Flight +60m WX Track</b> &nbsp;|&nbsp; Click any plane for details
-      </div>
-      <script>
-        const planes = __PLANES_JSON__;
-        const routeData = __ROUTE_JSON__;
-
-        const selPlane = planes.find(p => p.hex === routeData.selected_hex) || planes[0];
-
-        const map = L.map("map", {
-          center: [selPlane.lat, selPlane.lon],
-          zoom: 5,
-          worldCopyJump: false,
-          maxBounds: [[-85, -180], [85, 180]],
-          maxBoundsViscosity: 1.0
-        });
-
-        L.tileLayer("__TILE_URL__", {
-          subdomains: "abcd",
-          maxZoom: 18,
-          noWrap: true,
-          attribution: "&copy; OpenStreetMap &copy; CARTO"
-        }).addTo(map);
-
-        // Airport Corridor Line & Endpoints
-        L.polyline(
-          [[routeData.orig.lat, routeData.orig.lon], [routeData.dest.lat, routeData.dest.lon]],
-          { color: "#00D4FF", weight: 2, dashArray: "6, 6", opacity: 0.7 }
-        ).addTo(map);
-
-        L.circleMarker([routeData.orig.lat, routeData.orig.lon], {
-          radius: 7, color: "#00D4FF", fillColor: "#00D4FF", fillOpacity: 0.9
-        }).bindPopup("<b>DEP: " + routeData.orig.iata + "</b>").addTo(map);
-
-        L.circleMarker([routeData.dest.lat, routeData.dest.lon], {
-          radius: 7, color: "#38BDF8", fillColor: "#38BDF8", fillOpacity: 0.9
-        }).bindPopup("<b>ARR: " + routeData.dest.iata + "</b>").addTo(map);
-
-        // Selected Flight +30m / +60m Projected Weather Path
-        L.polyline(
-          [[selPlane.lat, selPlane.lon], [routeData.f30.lat, routeData.f30.lon], [routeData.f60.lat, routeData.f60.lon]],
-          { color: "#EF4444", weight: 3 }
-        ).addTo(map);
-
-        L.circleMarker([routeData.f30.lat, routeData.f30.lon], {
-          radius: 5, color: "#F97316", fillColor: "#F97316", fillOpacity: 0.9
-        }).bindTooltip("+30m Ahead WX", { permanent: true, direction: "right" }).addTo(map);
-
-        L.circleMarker([routeData.f60.lat, routeData.f60.lon], {
-          radius: 5, color: "#A855F7", fillColor: "#A855F7", fillOpacity: 0.9
-        }).bindTooltip("+60m Ahead WX", { permanent: true, direction: "right" }).addTo(map);
-
-        function getAircraftSvg(type, color, heading) {
-          let shape = "";
-          if (type === "atr") {
-            shape = '<rect x="29" y="8" width="6" height="46" rx="3"/><polygon points="4,27 60,27 58,33 6,33"/><rect x="17" y="21" width="4" height="10" rx="1"/><rect x="43" y="21" width="4" height="10" rx="1"/><line x1="13" y1="20" x2="25" y2="20" stroke="#FFFFFF" stroke-width="2.5"/><line x1="39" y1="20" x2="51" y2="20" stroke="#FFFFFF" stroke-width="2.5"/><polygon points="21,50 43,50 41,54 23,54"/>';
-          } else if (type === "widebody" || type === "heavy4") {
-            shape = '<path d="M32 4 C36 4 37 13 37 23 L61 38 L61 44 L37 36 L37 50 L48 57 L48 61 L32 56 L16 61 L16 57 L27 50 L27 36 L3 44 L3 38 L27 23 C27 13 28 4 32 4 Z"/>';
-          } else {
-            shape = '<path d="M32 6 C35 6 36 14 36 24 L58 37 L58 42 L36 35 L36 49 L45 55 L45 59 L32 55 L19 59 L19 55 L28 49 L28 35 L6 42 L6 37 L28 24 C28 14 29 6 32 6 Z"/>';
-          }
-          const size = (type === "widebody" || type === "heavy4") ? 34 : 28;
-          return '<svg xmlns="__SVG_NS__" width="' + size + '" height="' + size + '" viewBox="0 0 64 64" style="transform: rotate(' + heading + 'deg); display:block; margin:auto;">' +
-                 '<g fill="' + color + '" stroke="#060D1A" stroke-width="2">' + shape + '</g></svg>';
-        }
-
-        const markers = {};
-
-        planes.forEach(p => {
-          const isSel = p.hex === routeData.selected_hex;
-          const color = isSel ? "#EF4444" : "#FACC15";
-          const iconHtml =
-            '<div>' +
-              getAircraftSvg(p.icon_type, color, p.heading) +
-              '<div class="plane-label" style="color:' + (isSel ? "#FFFFFF" : "#FEF08A") + ';">' + p.callsign + ' (' + p.type_code + ')</div>' +
-            '</div>';
-
-          const customIcon = L.divIcon({
-            html: iconHtml,
-            className: "",
-            iconSize: [70, 44],
-            iconAnchor: [35, 16]
-          });
-
-          const popupHtml =
-            '<div style="font-size:13px;font-weight:bold;color:#FACC15;">✈️ ' + p.callsign + ' (' + p.type_code + ')</div>' +
-            '<div><b>Registration:</b> ' + p.reg + ' | <b>Hex:</b> ' + p.hex + '</div>' +
-            '<div><b>Altitude:</b> ' + Number(p.alt_ft).toLocaleString() + ' ft</div>' +
-            '<div><b>Ground Speed:</b> ' + p.speed_kts + ' kts | <b>Hdg:</b> ' + p.heading + '°</div>' +
-            '<div style="margin-top:5px;color:#38BDF8;font-size:11px;">Select <b>' + p.callsign + '</b> in the box below for +60m Weather Impact</div>';
-
-          const m = L.marker([p.lat, p.lon], { icon: customIcon, zIndexOffset: isSel ? 1000 : 100 })
-            .bindPopup(popupHtml)
-            .addTo(map);
-
-          if (isSel) m.openPopup();
-          markers[p.hex] = m;
-        });
-
-        // Smoothly glide ONLY the aircraft markers every 1 second without reloading the map!
-        setInterval(() => {
-          planes.forEach(p => {
-            if (p.speed_kts > 0 && markers[p.hex]) {
-              const distKm = (p.speed_kts * 1.852) / 3600.0;
-              const brng = p.heading * Math.PI / 180;
-              const lat1 = p.lat * Math.PI / 180;
-              const lon1 = p.lon * Math.PI / 180;
-              const R = 6371.0;
-              const lat2 = Math.asin(Math.sin(lat1)*Math.cos(distKm/R) + Math.cos(lat1)*Math.sin(distKm/R)*Math.cos(brng));
-              const lon2 = lon1 + Math.atan2(Math.sin(brng)*Math.sin(distKm/R)*Math.cos(lat1), Math.cos(distKm/R) - Math.sin(lat1)*Math.sin(lat2));
-              p.lat = lat2 * 180 / Math.PI;
-              p.lon = lon2 * 180 / Math.PI;
-              markers[p.hex].setLatLng([p.lat, p.lon]);
-            }
-          });
-        }, 1000);
-      </script>
-    </body>
-    </html>
-    """
-
-    radar_html = (
-    radar_html
-    .replace("__LEAFLET_JS__", leaflet_js)
-    .replace("__LEAFLET_CSS__", leaflet_css)
-    .replace("__TILE_URL__", tile_url)
-    .replace("__SVG_NS__", svg_ns)
-    .replace("__PLANES_JSON__", planes_json)
-    .replace("__ROUTE_JSON__", route_json)
-    )
-
-    components.html(radar_html, height=430)
+# ============================================================
+# >>> INPUT ENDS HERE. Append the remainder of your file below,
+# >>> starting with: radar_html = """
+# >>> Use LEAFLET_JS, LEAFLET_CSS, TILE_URL, SVG_NS (now module-level
+# >>> constants) and planes_json / route_json as defined above.
+# ============================================================
