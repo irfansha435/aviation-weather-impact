@@ -256,9 +256,9 @@ def train_ai_models():
 clf_model, reg_model, feature_cols = train_ai_models()
 
 # ---------------------------------------------------------
-# 5. SIDEBAR FLIGHT DISPATCH CONSOLE
+# 5. CLEAN SIDEBAR FLIGHT SEARCH CONSOLE (AIRLINE, DEP, ARR + SEARCH)
 # ---------------------------------------------------------
-st.sidebar.markdown("### 🎛️ FLIGHT DISPATCH CONSOLE")
+st.sidebar.markdown("### 🔍 FLIGHT SEARCH CONSOLE")
 
 AIRLINES_LIST = sorted([
     "IndiGo (6E)", "Air India (AI)", "Air India Express (IX)", "Akasa Air (QP)",
@@ -272,31 +272,30 @@ AIRLINES_LIST = sorted([
     "Air France (AF)", "KLM Royal Dutch Airlines (KL)", "Turkish Airlines (TK)",
     "Swiss International Air Lines (SWISS)", "Finnair (AY)", "ITA Airways (AZ)",
     "United Airlines (UA)", "Delta Air Lines (DL)", "American Airlines (AA)",
-    "Air Canada (AC)", "Qantas (QF)", "Ethiopian Airlines (ET)", "Kenya Airways (KQ)",
-    "Other / Custom Airline"
+    "Air Canada (AC)", "Qantas (QF)", "Ethiopian Airlines (ET)", "Kenya Airways (KQ)"
 ])
 
-airline_choice = st.sidebar.selectbox(
-    "Airline Carrier (Search Name or IATA)",
-    AIRLINES_LIST,
-    index=AIRLINES_LIST.index("IndiGo (6E)")
-)
-
-if airline_choice == "Other / Custom Airline":
-    airline_name = st.sidebar.text_input("Enter Custom Airline Name", value="Charter / Cargo")
-else:
-    airline_name = airline_choice
-
-orig_label = st.sidebar.selectbox(
-    "Departure Airport (DEP)",
-    AIRPORT_LABELS,
-    index=default_orig
-)
-dest_label = st.sidebar.selectbox(
-    "Arrival Airport (ARR)",
-    AIRPORT_LABELS,
-    index=default_dest
-)
+with st.sidebar.form(key="flight_search_form"):
+    airline_name = st.selectbox(
+        "Airline Carrier",
+        AIRLINES_LIST,
+        index=AIRLINES_LIST.index("IndiGo (6E)")
+    )
+    orig_label = st.selectbox(
+        "Departure Airport (DEP)",
+        AIRPORT_LABELS,
+        index=default_orig
+    )
+    dest_label = st.selectbox(
+        "Arrival Airport (ARR)",
+        AIRPORT_LABELS,
+        index=default_dest
+    )
+    search_clicked = st.form_submit_button(
+        "🔍 Search Flight & Live Weather",
+        use_container_width=True,
+        type="primary"
+    )
 
 orig_info = GLOBAL_AIRPORTS[orig_label]
 dest_info = GLOBAL_AIRPORTS[dest_label]
@@ -309,43 +308,23 @@ is_international = orig_info["country"] != dest_info["country"]
 
 if distance_km < 1500:
     haul_type = "Short-Haul (<1,500 km)"
+    aircraft = "Airbus A320"
+    passengers = 168
 elif distance_km <= 4000:
     haul_type = "Medium-Haul (1,500–4,000 km)"
+    aircraft = "Boeing 737"
+    passengers = 180
 else:
     haul_type = "Long-Haul (>4,000 km)"
+    aircraft = "Boeing 777"
+    passengers = 310
 
-aircraft = st.sidebar.selectbox(
-    "Aircraft Equipment",
-    ["Airbus A320", "Boeing 737", "ATR 72", "Boeing 777", "Airbus A350"]
-)
-passengers = st.sidebar.slider("PAX Load (Booked Seats)", min_value=40, max_value=380, value=180)
-time_of_day = st.sidebar.selectbox(
-    "ATC Slot / Traffic Window",
-    ["Morning Peak", "Afternoon", "Evening Peak", "Late Night"]
-)
+time_of_day = "Morning Peak"
+use_live_weather = True
 
 orig_weather = fetch_live_airport_weather(orig_info["lat"], orig_info["lon"])
 dest_weather = fetch_live_airport_weather(dest_info["lat"], dest_info["lon"])
-detected_weather = classify_weather_severity(orig_weather, dest_weather)
-
-st.sidebar.divider()
-st.sidebar.markdown("### 🛰️ WEATHER TELEMETRY SOURCE")
-use_live_weather = st.sidebar.toggle("Live Open-Meteo API Feed", value=True)
-
-if use_live_weather:
-    weather = detected_weather
-    st.sidebar.success(f"ACTIVE WX: **{weather}**")
-else:
-    weather = st.sidebar.selectbox(
-        "Simulate Adverse Weather",
-        [
-            "Clear VFR Conditions",
-            "Strong Crosswinds / ATC Spacing",
-            "Heavy Rain / Convective Storm",
-            "Dense Fog / Low Visibility (<1km)"
-        ]
-    )
-
+weather = classify_weather_severity(orig_weather, dest_weather)
 # ---------------------------------------------------------
 # 6. FLIGHTRADAR24-STYLE LIVE MOVING RADAR & CLICKABLE PLANES
 # ---------------------------------------------------------
