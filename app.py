@@ -6,21 +6,110 @@ import airportsdata
 from math import radians, sin, cos, sqrt, atan2
 from sklearn.ensemble import RandomForestRegressor, RandomForestClassifier
 import plotly.express as px
+import plotly.graph_objects as go
 
 # ---------------------------------------------------------
-# 1. PAGE SETUP (WEATHER-FOCUSED)
+# 1. PAGE SETUP & AVIATION COCKPIT / OCC CUSTOM CSS THEME
 # ---------------------------------------------------------
 st.set_page_config(
-    page_title="Live Aviation Weather & Financial Risk Analyzer",
-    page_icon="🌦️",
+    page_title="AeroWeather OCC | Live Aviation Weather & Cost Analyzer",
+    page_icon="🛫",
     layout="wide"
 )
 
-st.title("🌦️ Live Aviation Weather & Airline Financial Impact Analyzer")
-st.markdown(
-    "Analyze **real-time meteorological conditions (Open-Meteo Weather API)** across **9,000+ global airports** "
-    "to evaluate weather-induced operational risk, extra fuel burn, and airline financial exposure."
-)
+st.markdown("""
+<style>
+    /* Deep Night-Sky & Radar Backdrop */
+    .stApp {
+        background: radial-gradient(circle at top right, #0D1F3C 0%, #060D1A 60%, #040811 100%);
+        color: #E6F1FF;
+    }
+
+    /* Sidebar Flight Deck Styling */
+    section[data-testid="stSidebar"] {
+        background-color: #081224;
+        border-right: 1px solid rgba(0, 212, 255, 0.25);
+    }
+
+    /* Aviation Telemetry Header Banner */
+    .occ-banner {
+        background: linear-gradient(90deg, rgba(13, 35, 68, 0.92) 0%, rgba(8, 22, 46, 0.95) 100%);
+        border: 1px solid rgba(0, 212, 255, 0.4);
+        border-left: 6px solid #00D4FF;
+        border-radius: 10px;
+        padding: 18px 24px;
+        margin-bottom: 20px;
+        box-shadow: 0 4px 20px rgba(0, 212, 255, 0.12);
+    }
+    .occ-title {
+        font-size: 28px;
+        font-weight: 800;
+        color: #FFFFFF;
+        letter-spacing: 0.5px;
+        margin: 0;
+    }
+    .occ-subtitle {
+        font-size: 14px;
+        color: #93C5FD;
+        margin-top: 6px;
+        margin-bottom: 0;
+    }
+
+    /* Glass Telemetry Cards */
+    .telemetry-card {
+        background: rgba(11, 27, 52, 0.85);
+        border: 1px solid rgba(56, 189, 248, 0.3);
+        border-radius: 10px;
+        padding: 16px;
+        box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
+    }
+    .telemetry-label {
+        font-size: 12px;
+        text-transform: uppercase;
+        letter-spacing: 1.2px;
+        color: #38BDF8;
+        font-weight: 700;
+        margin-bottom: 6px;
+    }
+    .telemetry-value {
+        font-size: 20px;
+        font-weight: 700;
+        color: #F8FAFC;
+    }
+    .telemetry-sub {
+        font-size: 13px;
+        color: #94A3B8;
+        margin-top: 4px;
+    }
+
+    /* KPI Metric Boxes */
+    div[data-testid="stMetric"] {
+        background: rgba(11, 27, 52, 0.9);
+        border: 1px solid rgba(0, 212, 255, 0.35);
+        border-radius: 10px;
+        padding: 14px 18px;
+        box-shadow: 0 4px 15px rgba(0, 0, 0, 0.3);
+    }
+    div[data-testid="stMetricLabel"] {
+        color: #7DD3FC !important;
+        font-weight: 600;
+        text-transform: uppercase;
+        letter-spacing: 0.6px;
+    }
+    div[data-testid="stMetricValue"] {
+        color: #FFFFFF !important;
+    }
+</style>
+""", unsafe_allow_html=True)
+
+st.markdown("""
+<div class="occ-banner">
+    <p class="occ-title">🛫 AEROWEATHER OCC — LIVE AVIATION WEATHER & DISRUPTION COST ANALYZER</p>
+    <p class="occ-subtitle">
+        REAL-TIME METAR / OPEN-METEO TELEMETRY • 9,000+ GLOBAL AIRPORTS • AI HOLDING & DGCA FINANCIAL EXPOSURE ENGINE
+    </p>
+</div>
+""", unsafe_allow_html=True)
 
 # ---------------------------------------------------------
 # 2. LOAD ALL GLOBAL AIRPORTS (9,000+ IATA AIRPORTS)
@@ -34,6 +123,7 @@ def load_global_airports():
             label = f"{code} — {info['name']} ({info['city']}, {info['country']})"
             airport_dict[label] = {
                 "iata": code,
+                "name": info["name"],
                 "city": info["city"],
                 "country": info["country"],
                 "lat": info["lat"],
@@ -45,7 +135,7 @@ GLOBAL_AIRPORTS = load_global_airports()
 AIRPORT_LABELS = list(GLOBAL_AIRPORTS.keys())
 
 default_orig = next((i for i, k in enumerate(AIRPORT_LABELS) if k.startswith("MAA —")), 0)
-default_dest = next((i for i, k in enumerate(AIRPORT_LABELS) if k.startswith("DEL —")), 1)
+default_dest = next((i for i, k in enumerate(AIRPORT_LABELS) if k.startswith("DXB —")), 1)
 
 # ---------------------------------------------------------
 # 3. HAVERSINE DISTANCE & LIVE WEATHER API HELPER
@@ -75,12 +165,12 @@ def fetch_live_airport_weather(lat, lon):
             "wind": current.get("wind_speed_10m", 10.0),
             "visibility": current.get("visibility", 10000.0),
             "code": current.get("weather_code", 0),
-            "status": "Live"
+            "status": "LIVE METEO FEED"
         }
     except Exception:
         return {
             "temp": 27.0, "precip": 0.0, "wind": 12.0,
-            "visibility": 8000.0, "code": 0, "status": "Fallback"
+            "visibility": 8000.0, "code": 0, "status": "STANDBY METEO"
         }
 
 def classify_weather_severity(orig_w, dest_w):
@@ -149,7 +239,7 @@ def train_ai_models():
 
     X = pd.get_dummies(data[["haul_type", "aircraft", "weather", "time_of_day", "passengers"]])
 
-    clf = RandomForestClassifier(n_estimators=80, random_state=42).fit(X, high_risk)
+    clf = RandomForestClassifier(n_estimators=80, random_state=42).fit(X, is_delayed := high_risk)
     reg = RandomForestRegressor(n_estimators=80, random_state=42).fit(X, disruption_mins)
 
     return clf, reg, X.columns.tolist()
@@ -157,9 +247,9 @@ def train_ai_models():
 clf_model, reg_model, feature_cols = train_ai_models()
 
 # ---------------------------------------------------------
-# 5. SIDEBAR INPUTS (GLOBAL AIRPORTS & WEATHER API)
+# 5. SIDEBAR FLIGHT DISPATCH CONSOLE
 # ---------------------------------------------------------
-st.sidebar.header("🌍 Airport & Flight Setup")
+st.sidebar.markdown("### 🎛️ FLIGHT DISPATCH CONSOLE")
 
 AIRLINES_LIST = sorted([
     "IndiGo (6E)", "Air India (AI)", "Air India Express (IX)", "Akasa Air (QP)",
@@ -178,7 +268,7 @@ AIRLINES_LIST = sorted([
 ])
 
 airline_choice = st.sidebar.selectbox(
-    "Airline Carrier (Type name or IATA code)",
+    "Airline Carrier (Search Name or IATA)",
     AIRLINES_LIST,
     index=AIRLINES_LIST.index("IndiGo (6E)")
 )
@@ -189,12 +279,12 @@ else:
     airline_name = airline_choice
 
 orig_label = st.sidebar.selectbox(
-    "Departure Airport (IATA or City)",
+    "Departure Airport (DEP)",
     AIRPORT_LABELS,
     index=default_orig
 )
 dest_label = st.sidebar.selectbox(
-    "Arrival Airport (IATA or City)",
+    "Arrival Airport (ARR)",
     AIRPORT_LABELS,
     index=default_dest
 )
@@ -216,12 +306,12 @@ else:
     haul_type = "Long-Haul (>4,000 km)"
 
 aircraft = st.sidebar.selectbox(
-    "Aircraft Type",
+    "Aircraft Equipment",
     ["Airbus A320", "Boeing 737", "ATR 72", "Boeing 777", "Airbus A350"]
 )
-passengers = st.sidebar.slider("Passenger Load", min_value=40, max_value=380, value=180)
+passengers = st.sidebar.slider("PAX Load (Booked Seats)", min_value=40, max_value=380, value=180)
 time_of_day = st.sidebar.selectbox(
-    "Traffic Window",
+    "ATC Slot / Traffic Window",
     ["Morning Peak", "Afternoon", "Evening Peak", "Late Night"]
 )
 
@@ -230,15 +320,15 @@ dest_weather = fetch_live_airport_weather(dest_info["lat"], dest_info["lon"])
 detected_weather = classify_weather_severity(orig_weather, dest_weather)
 
 st.sidebar.divider()
-st.sidebar.subheader("🛰️ Live Weather API Control")
-use_live_weather = st.sidebar.toggle("Use Real-Time Weather API", value=True)
+st.sidebar.markdown("### 🛰️ WEATHER TELEMETRY SOURCE")
+use_live_weather = st.sidebar.toggle("Live Open-Meteo API Feed", value=True)
 
 if use_live_weather:
     weather = detected_weather
-    st.sidebar.success(f"Live API Classification:\n**{weather}**")
+    st.sidebar.success(f"ACTIVE WX: **{weather}**")
 else:
     weather = st.sidebar.selectbox(
-        "Simulate Weather Condition",
+        "Simulate Adverse Weather",
         [
             "Clear VFR Conditions",
             "Strong Crosswinds / ATC Spacing",
@@ -248,35 +338,76 @@ else:
     )
 
 # ---------------------------------------------------------
-# 6. LIVE AIRPORT METEOROLOGICAL TELEMETRY PANEL
+# 6. LIVE METAR TELEMETRY CARDS + FLIGHT PATH RADAR MAP
 # ---------------------------------------------------------
-route_badge = "🌍 International Sector" if is_international else "🇮🇳 Domestic Sector"
-st.subheader(
-    f"📡 Live Airport Weather Telemetry: {orig_info['iata']} ➔ {dest_info['iata']} "
-    f"({distance_km:,} km | {route_badge})"
+sector_type = "INTERNATIONAL SECTOR" if is_international else "DOMESTIC SECTOR"
+st.markdown(
+    f"#### 📡 FLIGHT PLAN & METAR TELEMETRY: `{orig_info['iata']}` ➔ `{dest_info['iata']}` "
+    f"• `{distance_km:,} KM` • `{sector_type}`"
 )
 
-w_col1, w_col2, w_col3 = st.columns([1, 1, 1.2])
-with w_col1:
-    st.markdown(f"**Departure: {orig_info['iata']} ({orig_info['city']})**")
-    st.write(
-        f"🌡️ Temp: **{orig_weather['temp']}°C** | 💨 Wind: **{orig_weather['wind']} km/h**\n\n"
-        f"🌧️ Precip: **{orig_weather['precip']} mm** | 👁️ Visibility: **{orig_weather['visibility']/1000:.1f} km**"
-    )
-with w_col2:
-    st.markdown(f"**Arrival: {dest_info['iata']} ({dest_info['city']})**")
-    st.write(
-        f"🌡️ Temp: **{dest_weather['temp']}°C** | 💨 Wind: **{dest_weather['wind']} km/h**\n\n"
-        f"🌧️ Precip: **{dest_weather['precip']} mm** | 👁️ Visibility: **{dest_weather['visibility']/1000:.1f} km**"
-    )
-with w_col3:
-    st.markdown("**Meteorological Risk Classification**")
-    st.info(
-        f"**{weather}**\n\n"
-        f"Source: {'Live Open-Meteo API' if use_live_weather else 'Manual Weather Stress-Test'}"
-    )
+t_col1, t_col2, t_col3 = st.columns([1, 1, 1.1])
 
-st.divider()
+with t_col1:
+    st.markdown(f"""
+    <div class="telemetry-card">
+        <div class="telemetry-label">🛫 DEPARTURE ({orig_info['iata']}) — {orig_weather['status']}</div>
+        <div class="telemetry-value">{orig_info['city']}, {orig_info['country']}</div>
+        <div class="telemetry-sub">
+            🌡️ {orig_weather['temp']}°C &nbsp;|&nbsp; 💨 {orig_weather['wind']} km/h &nbsp;|&nbsp;
+            🌧️ {orig_weather['precip']} mm &nbsp;|&nbsp; 👁️ {orig_weather['visibility']/1000:.1f} km VIS
+        </div>
+    </div>
+    """, unsafe_allow_html=True)
+
+with t_col2:
+    st.markdown(f"""
+    <div class="telemetry-card">
+        <div class="telemetry-label">🛬 ARRIVAL ({dest_info['iata']}) — {dest_weather['status']}</div>
+        <div class="telemetry-value">{dest_info['city']}, {dest_info['country']}</div>
+        <div class="telemetry-sub">
+            🌡️ {dest_weather['temp']}°C &nbsp;|&nbsp; 💨 {dest_weather['wind']} km/h &nbsp;|&nbsp;
+            🌧️ {dest_weather['precip']} mm &nbsp;|&nbsp; 👁️ {dest_weather['visibility']/1000:.1f} km VIS
+        </div>
+    </div>
+    """, unsafe_allow_html=True)
+
+with t_col3:
+    mode_tag = "LIVE SATELLITE / API" if use_live_weather else "SIMULATED STRESS-TEST"
+    st.markdown(f"""
+    <div class="telemetry-card" style="border-color: #38BDF8;">
+        <div class="telemetry-label">🌩️ ACTIVE ROUTE WEATHER STATUS</div>
+        <div class="telemetry-value" style="color: #38BDF8;">{weather}</div>
+        <div class="telemetry-sub">Carrier: <b>{airline_name}</b> • {mode_tag}</div>
+    </div>
+    """, unsafe_allow_html=True)
+
+# Interactive Flight Route Radar Map
+mid_lat = (orig_info["lat"] + dest_info["lat"]) / 2
+mid_lon = (orig_info["lon"] + dest_info["lon"]) / 2
+zoom_level = 4.2 if distance_km < 1600 else (2.5 if distance_km < 4500 else 1.4)
+
+map_fig = go.Figure()
+map_fig.add_trace(go.Scattermapbox(
+    mode="lines+markers",
+    lon=[orig_info["lon"], dest_info["lon"]],
+    lat=[orig_info["lat"], dest_info["lat"]],
+    marker=dict(size=12, color=["#00D4FF", "#F59E0B"]),
+    line=dict(width=3, color="#00D4FF"),
+    text=[f"DEP: {orig_info['iata']} ({orig_info['city']})", f"ARR: {dest_info['iata']} ({dest_info['city']})"],
+    hoverinfo="text"
+))
+map_fig.update_layout(
+    mapbox=dict(
+        style="carto-darkmatter",
+        center=dict(lat=mid_lat, lon=mid_lon),
+        zoom=zoom_level
+    ),
+    margin=dict(l=0, r=0, t=8, b=0),
+    height=240,
+    paper_bgcolor="rgba(0,0,0,0)"
+)
+st.plotly_chart(map_fig, use_container_width=True)
 
 # ---------------------------------------------------------
 # 7. AI WEATHER IMPACT & FINANCIAL COST ENGINE (INR)
@@ -322,21 +453,21 @@ col1, col2, col3 = st.columns(3)
 col1.metric(
     label="Weather Disruption Risk",
     value=f"{weather_risk_prob:.1f}%",
-    delta="Severe Weather Alert" if weather_risk_prob >= 65 else "Low Weather Risk",
+    delta="Severe Weather Alert" if weather_risk_prob >= 65 else "Normal WX Risk",
     delta_color="inverse"
 )
 
 col2.metric(
     label="Est. Holding / Turnaround Impact",
     value=f"{holding_minutes} mins",
-    delta="CAT-III / Diversion Risk" if holding_minutes >= 120 else "Normal Spacing",
+    delta="CAT-III / Diversion Risk" if holding_minutes >= 120 else "Standard Spacing",
     delta_color="inverse"
 )
 
 col3.metric(
     label="Weather-Induced Financial Exposure",
     value=f"₹ {total_financial_loss:,.0f}",
-    delta="Passenger Care Triggered" if holding_minutes >= 120 else "Fuel & Crew Only",
+    delta="Passenger Care Active" if predicted_minutes_flag := (holding_minutes >= 120) else "Fuel & Crew Only",
     delta_color="inverse"
 )
 
@@ -345,7 +476,7 @@ st.divider()
 left_col, right_col = st.columns([1.4, 1])
 
 with left_col:
-    st.subheader("📊 Weather Impact Cost Breakdown")
+    st.markdown("#### 📊 FINANCIAL EXPOSURE BY AVIATION COST CATEGORY")
     cost_df = pd.DataFrame({
         "Expense Category": [
             "Holding Fuel & Crew Burn",
@@ -363,38 +494,45 @@ with left_col:
         y="Cost (INR)",
         text_auto=".2s",
         color="Expense Category",
-        color_discrete_sequence=px.colors.qualitative.Set2
+        color_discrete_sequence=["#00D4FF", "#38BDF8", "#F59E0B", "#F97316", "#EF4444"]
     )
-    fig.update_layout(showlegend=False, yaxis_title="Estimated Cost (₹ INR)", xaxis_title="")
+    fig.update_layout(
+        showlegend=False,
+        yaxis_title="Estimated Loss (₹ INR)",
+        xaxis_title="",
+        paper_bgcolor="rgba(11, 27, 52, 0.6)",
+        plot_bgcolor="rgba(11, 27, 52, 0.6)",
+        font=dict(color="#E6F1FF")
+    )
     st.plotly_chart(fig, use_container_width=True)
 
 with right_col:
-    st.subheader("🧠 AI Dispatch & Business Recommendation")
+    st.markdown("#### 🧠 OCC DISPATCH & EXECUTIVE ADVISORY")
     if holding_minutes < 60:
         st.success(
-            f"**Favorable Weather ({airline_name}):** Standard fuel uplift and flight plan approved for "
+            f"**CLEAR DISPATCH ({airline_name}):** Standard ATF fuel uplift and flight plan approved for "
             f"**{orig_info['iata']}–{dest_info['iata']}**. Minimal weather cost exposure."
         )
     elif holding_minutes < 120:
         st.warning(
-            "**Moderate Weather Advisory:** Carry extra contingency holding fuel (ATF). "
+            "**MODERATE WX ADVISORY:** Carry contingency holding fuel (ATF). "
             "Expedite gate turnaround to avoid crossing the **120-minute passenger care threshold** "
             f"(+₹ {passengers * meal_rate:,.0f})."
         )
     elif holding_minutes < 180:
         st.error(
-            "**Adverse Weather Alert:** High probability of ATC holding or low-visibility approach delays. "
-            "Pre-book alternate airport fuel and prepare passenger vouchers before hitting the "
+            "**ADVERSE WX ALERT:** High probability of airborne holding or low-visibility approach delays. "
+            "Load alternate airport diversion fuel and prepare vouchers before hitting the "
             f"**180-minute rebooking penalty** (+₹ {passengers * comp_rate:,.0f})."
         )
     else:
         st.error(
-            "**Severe Weather Disruption:** High risk of airport closure or diversion. "
-            "Operations Control should proactively delay departure at origin (ground-stop) to save "
-            "airborne holding fuel and arrange hotel blocks early."
+            "**CRITICAL DISRUPTION / GROUND STOP:** High risk of runway closure or diversion. "
+            "OCC should delay pushback at origin (ground-stop) to save airborne holding fuel "
+            "and block crew/passenger hotels early."
         )
 
     st.info(
-        f"**Aviation Fuel & Ops Benchmark:** Holding or idling a **{aircraft}** on a "
-        f"**{distance_km:,} km** sector costs **₹ {aircraft_burn_rate:,}/min** in extra ATF fuel and crew hours."
+        f"**AIRCRAFT UNIT ECONOMICS:** Holding or idling a **{aircraft}** on a "
+        f"**{distance_km:,} km** sector burns **₹ {aircraft_burn_rate:,}/min** in extra ATF fuel and crew hours."
     )
