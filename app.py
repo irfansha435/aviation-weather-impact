@@ -482,29 +482,41 @@ if not live_planes_df.empty:
     dark_style_url = "https://" + "a.basemaps." + "cartocdn.com" + "/dark_all/{z}/{x}/{y}.png"
     svg_ns = "http://" + "www.w3.org" + "/2000/svg"
 
+leaflet_js = "https://" + "unpkg.com" + "/leaflet@1.9.4/dist/leaflet.js"
+    leaflet_css = "https://" + "unpkg.com" + "/leaflet@1.9.4/dist/leaflet.css"
+    tile_url = "https://" + "{s}.basemaps." + "cartocdn.com" + "/dark_all/{z}/{x}/{y}{r}.png"
+    svg_ns = "http://" + "www.w3.org" + "/2000/svg"
+
     radar_html = """
     <!DOCTYPE html>
     <html>
     <head>
       <meta charset="utf-8" />
-      <script src="__MAPLIBRE_JS__"></script>
-      <link href="__MAPLIBRE_CSS__" rel="stylesheet" />
+      <link rel="stylesheet" href="__LEAFLET_CSS__" />
+      <script src="__LEAFLET_JS__"></script>
       <style>
         body { margin: 0; padding: 0; background: #060D1A; font-family: sans-serif; }
-        #map { width: 100%; height: 420px; border-radius: 10px; border: 1px solid rgba(0, 212, 255, 0.35); }
-        .maplibregl-popup-content {
-          background: rgba(8, 18, 36, 0.95);
+        #map { width: 100%; height: 420px; border-radius: 10px; border: 1px solid rgba(0, 212, 255, 0.35); background: #081224; }
+        .leaflet-popup-content-wrapper {
+          background: rgba(8, 18, 36, 0.96);
           color: #F8FAFC;
           border: 1px solid #FACC15;
           border-radius: 8px;
-          padding: 10px 12px;
-          font-size: 12px;
-          box-shadow: 0 4px 16px rgba(0,0,0,0.6);
+          box-shadow: 0 4px 16px rgba(0,0,0,0.65);
         }
-        .maplibregl-popup-tip { border-top-color: #FACC15 !important; }
+        .leaflet-popup-tip { background: #FACC15; }
+        .plane-label {
+          color: #FEF08A;
+          font-size: 10px;
+          font-weight: 700;
+          text-shadow: 1px 1px 2px #000, -1px -1px 2px #000;
+          white-space: nowrap;
+          text-align: center;
+          margin-top: -4px;
+        }
         .legend-bar {
-          position: absolute; bottom: 10px; left: 10px; z-index: 5;
-          background: rgba(8, 18, 36, 0.88); color: #E6F1FF;
+          position: absolute; bottom: 10px; left: 10px; z-index: 1000;
+          background: rgba(8, 18, 36, 0.9); color: #E6F1FF;
           padding: 6px 12px; border-radius: 6px; font-size: 11px;
           border: 1px solid rgba(56, 189, 248, 0.35);
         }
@@ -519,150 +531,115 @@ if not live_planes_df.empty:
         const planes = __PLANES_JSON__;
         const routeData = __ROUTE_JSON__;
 
-        const svgShapes = {
-          atr: '<svg xmlns="__SVG_NS__" width="36" height="36" viewBox="0 0 64 64"><g fill="COLOR" stroke="#060D1A" stroke-width="2"><rect x="29" y="8" width="6" height="46" rx="3"/><polygon points="4,27 60,27 58,33 6,33"/><rect x="17" y="21" width="4" height="10" rx="1"/><rect x="43" y="21" width="4" height="10" rx="1"/><line x1="13" y1="20" x2="25" y2="20" stroke="#FFFFFF" stroke-width="2.5"/><line x1="39" y1="20" x2="51" y2="20" stroke="#FFFFFF" stroke-width="2.5"/><polygon points="21,50 43,50 41,54 23,54"/></g></svg>',
-          a320: '<svg xmlns="__SVG_NS__" width="36" height="36" viewBox="0 0 64 64"><g fill="COLOR" stroke="#060D1A" stroke-width="2"><path d="M32 6 C35 6 36 14 36 24 L58 37 L58 42 L36 35 L36 49 L45 55 L45 59 L32 55 L19 59 L19 55 L28 49 L28 35 L6 42 L6 37 L28 24 C28 14 29 6 32 6 Z"/></g></svg>',
-          widebody: '<svg xmlns="__SVG_NS__" width="42" height="42" viewBox="0 0 64 64"><g fill="COLOR" stroke="#060D1A" stroke-width="2"><path d="M32 4 C36 4 37 13 37 23 L61 38 L61 44 L37 36 L37 50 L48 57 L48 61 L32 56 L16 61 L16 57 L27 50 L27 36 L3 44 L3 38 L27 23 C27 13 28 4 32 4 Z"/></g></svg>',
-          heavy4: '<svg xmlns="__SVG_NS__" width="44" height="44" viewBox="0 0 64 64"><g fill="COLOR" stroke="#060D1A" stroke-width="2"><path d="M32 4 C36 4 37 13 37 22 L62 39 L62 45 L37 36 L37 50 L49 57 L49 61 L32 56 L15 61 L15 57 L27 50 L27 36 L2 45 L2 39 L27 22 C27 13 28 4 32 4 Z"/><circle cx="15" cy="35" r="2.5" fill="#FFFFFF"/><circle cx="22" cy="31" r="2.5" fill="#FFFFFF"/><circle cx="42" cy="31" r="2.5" fill="#FFFFFF"/><circle cx="49" cy="35" r="2.5" fill="#FFFFFF"/></g></svg>',
-          heli: '<svg xmlns="__SVG_NS__" width="32" height="32" viewBox="0 0 64 64"><g fill="COLOR" stroke="#060D1A" stroke-width="2"><ellipse cx="32" cy="28" rx="8" ry="13"/><rect x="30" y="39" width="4" height="17"/><line x1="10" y1="14" x2="54" y2="42" stroke="#FFFFFF" stroke-width="2.5"/><line x1="54" y1="14" x2="10" y2="42" stroke="#FFFFFF" stroke-width="2.5"/></g></svg>'
-        };
-
-        function loadSvgIcon(map, name, svgText) {
-          return new Promise((resolve) => {
-            const img = new Image();
-            img.onload = () => {
-              if (!map.hasImage(name)) map.addImage(name, img);
-              resolve();
-            };
-            img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svgText);
-          });
-        }
-
         const selPlane = planes.find(p => p.hex === routeData.selected_hex) || planes[0];
 
-        const map = new maplibregl.Map({
-          container: "map",
-          style: "__DARK_STYLE__",
-          center: [selPlane.lon, selPlane.lat],
-          zoom: 5.2,
-          renderWorldCopies: false
+        const map = L.map("map", {
+          center: [selPlane.lat, selPlane.lon],
+          zoom: 5,
+          worldCopyJump: false,
+          maxBounds: [[-85, -180], [85, 180]],
+          maxBoundsViscosity: 1.0
         });
 
-        map.addControl(new maplibregl.NavigationControl(), "top-right");
+        L.tileLayer("__TILE_URL__", {
+          subdomains: "abcd",
+          maxZoom: 18,
+          noWrap: true,
+          attribution: "&copy; OpenStreetMap &copy; CARTO"
+        }).addTo(map);
 
-        function buildGeoJSON() {
-          return {
-            type: "FeatureCollection",
-            features: planes.map(p => {
-              const isSel = p.hex === routeData.selected_hex;
-              const iconKey = (isSel ? "sel_" : "norm_") + p.icon_type;
-              return {
-                type: "Feature",
-                geometry: { type: "Point", coordinates: [p.lon, p.lat] },
-                properties: {
-                  ...p,
-                  icon_key: iconKey,
-                  label: p.callsign + " (" + p.type_code + ")"
-                }
-              };
-            })
-          };
+        // Airport Corridor Line & Endpoints
+        L.polyline(
+          [[routeData.orig.lat, routeData.orig.lon], [routeData.dest.lat, routeData.dest.lon]],
+          { color: "#00D4FF", weight: 2, dashArray: "6, 6", opacity: 0.7 }
+        ).addTo(map);
+
+        L.circleMarker([routeData.orig.lat, routeData.orig.lon], {
+          radius: 7, color: "#00D4FF", fillColor: "#00D4FF", fillOpacity: 0.9
+        }).bindPopup("<b>DEP: " + routeData.orig.iata + "</b>").addTo(map);
+
+        L.circleMarker([routeData.dest.lat, routeData.dest.lon], {
+          radius: 7, color: "#38BDF8", fillColor: "#38BDF8", fillOpacity: 0.9
+        }).bindPopup("<b>ARR: " + routeData.dest.iata + "</b>").addTo(map);
+
+        // Selected Flight +30m / +60m Projected Weather Path
+        L.polyline(
+          [[selPlane.lat, selPlane.lon], [routeData.f30.lat, routeData.f30.lon], [routeData.f60.lat, routeData.f60.lon]],
+          { color: "#EF4444", weight: 3 }
+        ).addTo(map);
+
+        L.circleMarker([routeData.f30.lat, routeData.f30.lon], {
+          radius: 5, color: "#F97316", fillColor: "#F97316", fillOpacity: 0.9
+        }).bindTooltip("+30m Ahead WX", { permanent: true, direction: "right" }).addTo(map);
+
+        L.circleMarker([routeData.f60.lat, routeData.f60.lon], {
+          radius: 5, color: "#A855F7", fillColor: "#A855F7", fillOpacity: 0.9
+        }).bindTooltip("+60m Ahead WX", { permanent: true, direction: "right" }).addTo(map);
+
+        function getAircraftSvg(type, color, heading) {
+          let shape = "";
+          if (type === "atr") {
+            shape = '<rect x="29" y="8" width="6" height="46" rx="3"/><polygon points="4,27 60,27 58,33 6,33"/><rect x="17" y="21" width="4" height="10" rx="1"/><rect x="43" y="21" width="4" height="10" rx="1"/><line x1="13" y1="20" x2="25" y2="20" stroke="#FFFFFF" stroke-width="2.5"/><line x1="39" y1="20" x2="51" y2="20" stroke="#FFFFFF" stroke-width="2.5"/><polygon points="21,50 43,50 41,54 23,54"/>';
+          } else if (type === "widebody" || type === "heavy4") {
+            shape = '<path d="M32 4 C36 4 37 13 37 23 L61 38 L61 44 L37 36 L37 50 L48 57 L48 61 L32 56 L16 61 L16 57 L27 50 L27 36 L3 44 L3 38 L27 23 C27 13 28 4 32 4 Z"/>';
+          } else {
+            shape = '<path d="M32 6 C35 6 36 14 36 24 L58 37 L58 42 L36 35 L36 49 L45 55 L45 59 L32 55 L19 59 L19 55 L28 49 L28 35 L6 42 L6 37 L28 24 C28 14 29 6 32 6 Z"/>';
+          }
+          const size = (type === "widebody" || type === "heavy4") ? 34 : 28;
+          return '<svg xmlns="__SVG_NS__" width="' + size + '" height="' + size + '" viewBox="0 0 64 64" style="transform: rotate(' + heading + 'deg); display:block; margin:auto;">' +
+                 '<g fill="' + color + '" stroke="#060D1A" stroke-width="2">' + shape + '</g></svg>';
         }
 
-        map.on("load", async () => {
-          for (const [k, rawSvg] of Object.entries(svgShapes)) {
-            await loadSvgIcon(map, "norm_" + k, rawSvg.replace("COLOR", "#FACC15"));
-            await loadSvgIcon(map, "sel_" + k, rawSvg.replace("COLOR", "#EF4444"));
-          }
+        const markers = {};
 
-          map.addSource("corridor", {
-            type: "geojson",
-            data: {
-              type: "FeatureCollection",
-              features: [
-                {
-                  type: "Feature",
-                  geometry: {
-                    type: "LineString",
-                    coordinates: [[routeData.orig.lon, routeData.orig.lat], [routeData.dest.lon, routeData.dest.lat]]
-                  }
-                },
-                {
-                  type: "Feature",
-                  geometry: {
-                    type: "LineString",
-                    coordinates: [[selPlane.lon, selPlane.lat], [routeData.f30.lon, routeData.f30.lat], [routeData.f60.lon, routeData.f60.lat]]
-                  }
-                }
-              ]
-            }
+        planes.forEach(p => {
+          const isSel = p.hex === routeData.selected_hex;
+          const color = isSel ? "#EF4444" : "#FACC15";
+          const iconHtml =
+            '<div>' +
+              getAircraftSvg(p.icon_type, color, p.heading) +
+              '<div class="plane-label" style="color:' + (isSel ? "#FFFFFF" : "#FEF08A") + ';">' + p.callsign + ' (' + p.type_code + ')</div>' +
+            '</div>';
+
+          const customIcon = L.divIcon({
+            html: iconHtml,
+            className: "",
+            iconSize: [70, 44],
+            iconAnchor: [35, 16]
           });
 
-          map.addLayer({
-            id: "corridor-line",
-            type: "line",
-            source: "corridor",
-            paint: { "line-color": "#00D4FF", "line-width": 2, "line-dasharray": [3, 2] }
-          });
+          const popupHtml =
+            '<div style="font-size:13px;font-weight:bold;color:#FACC15;">✈️ ' + p.callsign + ' (' + p.type_code + ')</div>' +
+            '<div><b>Registration:</b> ' + p.reg + ' | <b>Hex:</b> ' + p.hex + '</div>' +
+            '<div><b>Altitude:</b> ' + Number(p.alt_ft).toLocaleString() + ' ft</div>' +
+            '<div><b>Ground Speed:</b> ' + p.speed_kts + ' kts | <b>Hdg:</b> ' + p.heading + '°</div>' +
+            '<div style="margin-top:5px;color:#38BDF8;font-size:11px;">Select <b>' + p.callsign + '</b> in the box below for +60m Weather Impact</div>';
 
-          map.addSource("live-aircraft", { type: "geojson", data: buildGeoJSON() });
+          const m = L.marker([p.lat, p.lon], { icon: customIcon, zIndexOffset: isSel ? 1000 : 100 })
+            .bindPopup(popupHtml)
+            .addTo(map);
 
-          map.addLayer({
-            id: "aircraft-layer",
-            type: "symbol",
-            source: "live-aircraft",
-            layout: {
-              "icon-image": ["get", "icon_key"],
-              "icon-rotate": ["get", "heading"],
-              "icon-rotation-alignment": "map",
-              "icon-allow-overlap": true,
-              "text-field": ["get", "label"],
-              "text-size": 11,
-              "text-offset": [0, 1.8],
-              "text-allow-overlap": false
-            },
-            paint: {
-              "text-color": "#FEF08A",
-              "text-halo-color": "#060D1A",
-              "text-halo-width": 1.5
-            }
-          });
-
-          map.on("click", "aircraft-layer", (e) => {
-            const props = e.features[0].properties;
-            const coords = e.features[0].geometry.coordinates.slice();
-            new maplibregl.Popup()
-              .setLngLat(coords)
-              .setHTML(
-                '<div style="font-size:13px;font-weight:bold;color:#FACC15;">✈️ ' + props.callsign + ' (' + props.type_code + ')</div>' +
-                '<div><b>Registration:</b> ' + props.reg + ' | <b>Hex:</b> ' + props.hex + '</div>' +
-                '<div><b>Altitude:</b> ' + Number(props.alt_ft).toLocaleString() + ' ft</div>' +
-                '<div><b>Ground Speed:</b> ' + props.speed_kts + ' kts | <b>Hdg:</b> ' + props.heading + '°</div>' +
-                '<div style="margin-top:5px;color:#38BDF8;font-size:11px;">Select <b>' + props.callsign + '</b> in the box below for +60m Weather Impact</div>'
-              )
-              .addTo(map);
-          });
-
-          map.on("mouseenter", "aircraft-layer", () => { map.getCanvas().style.cursor = "pointer"; });
-          map.on("mouseleave", "aircraft-layer", () => { map.getCanvas().style.cursor = ""; });
-
-          setInterval(() => {
-            planes.forEach(p => {
-              if (p.speed_kts > 0) {
-                const distKm = (p.speed_kts * 1.852) / 3600.0;
-                const brng = p.heading * Math.PI / 180;
-                const lat1 = p.lat * Math.PI / 180;
-                const lon1 = p.lon * Math.PI / 180;
-                const R = 6371.0;
-                const lat2 = Math.asin(Math.sin(lat1)*Math.cos(distKm/R) + Math.cos(lat1)*Math.sin(distKm/R)*Math.cos(brng));
-                const lon2 = lon1 + Math.atan2(Math.sin(brng)*Math.sin(distKm/R)*Math.cos(lat1), Math.cos(distKm/R) - Math.sin(lat1)*Math.sin(lat2));
-                p.lat = lat2 * 180 / Math.PI;
-                p.lon = lon2 * 180 / Math.PI;
-              }
-            });
-            map.getSource("live-aircraft").setData(buildGeoJSON());
-          }, 1000);
+          if (isSel) m.openPopup();
+          markers[p.hex] = m;
         });
+
+        // Smoothly glide ONLY the aircraft markers every 1 second without reloading the map!
+        setInterval(() => {
+          planes.forEach(p => {
+            if (p.speed_kts > 0 && markers[p.hex]) {
+              const distKm = (p.speed_kts * 1.852) / 3600.0;
+              const brng = p.heading * Math.PI / 180;
+              const lat1 = p.lat * Math.PI / 180;
+              const lon1 = p.lon * Math.PI / 180;
+              const R = 6371.0;
+              const lat2 = Math.asin(Math.sin(lat1)*Math.cos(distKm/R) + Math.cos(lat1)*Math.sin(distKm/R)*Math.cos(brng));
+              const lon2 = lon1 + Math.atan2(Math.sin(brng)*Math.sin(distKm/R)*Math.cos(lat1), Math.cos(distKm/R) - Math.sin(lat1)*Math.sin(lat2));
+              p.lat = lat2 * 180 / Math.PI;
+              p.lon = lon2 * 180 / Math.PI;
+              markers[p.hex].setLatLng([p.lat, p.lon]);
+            }
+          });
+        }, 1000);
       </script>
     </body>
     </html>
@@ -670,9 +647,9 @@ if not live_planes_df.empty:
 
     radar_html = (
         radar_html
-        .replace("__MAPLIBRE_JS__", maplibre_js)
-        .replace("__MAPLIBRE_CSS__", maplibre_css)
-        .replace("__DARK_STYLE__", dark_style_url)
+        .replace("__LEAFLET_JS__", leaflet_js)
+        .replace("__LEAFLET_CSS__", leaflet_css)
+        .replace("__TILE_URL__", tile_url)
         .replace("__SVG_NS__", svg_ns)
         .replace("__PLANES_JSON__", planes_json)
         .replace("__ROUTE_JSON__", route_json)
