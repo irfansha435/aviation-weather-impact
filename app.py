@@ -467,7 +467,7 @@ col2.metric(
 col3.metric(
     label="Weather-Induced Financial Exposure",
     value=f"₹ {total_financial_loss:,.0f}",
-    delta="Passenger Care Active" if predicted_minutes_flag := (holding_minutes >= 120) else "Fuel & Crew Only",
+    delta="Passenger Care Active" if holding_minutes >= 120 else "Fuel & Crew Only",
     delta_color="inverse"
 )
 
