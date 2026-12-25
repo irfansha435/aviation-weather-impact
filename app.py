@@ -479,7 +479,7 @@ if not live_planes_df.empty:
 
     maplibre_js = "https://" + "unpkg.com" + "/maplibre-gl@4.7.1/dist/maplibre-gl.js"
     maplibre_css = "https://" + "unpkg.com" + "/maplibre-gl@4.7.1/dist/maplibre-gl.css"
-    dark_style_url = "https://" + "a.basemaps." + "cartocdn.com" + "/dark_all/{z}/{x}/{y}.png
+    dark_style_url = "https://" + "a.basemaps." + "cartocdn.com" + "/dark_all/{z}/{x}/{y}.png"
     svg_ns = "http://" + "www.w3.org" + "/2000/svg"
 
     radar_html = """
