@@ -161,7 +161,32 @@ clf_model, reg_model, feature_cols = train_ai_models()
 # ---------------------------------------------------------
 st.sidebar.header("🌍 Airport & Flight Setup")
 
-airline_name = st.sidebar.text_input("Airline Carrier", value="IndiGo / Air India")
+AIRLINES_LIST = sorted([
+    "IndiGo (6E)", "Air India (AI)", "Air India Express (IX)", "Akasa Air (QP)",
+    "SpiceJet (SG)", "Alliance Air (9I)", "Star Air (S5)", "Fly91 (IC)",
+    "Emirates (EK)", "Etihad Airways (EY)", "Qatar Airways (QR)", "flydubai (FZ)",
+    "Air Arabia (G9)", "Saudia (SV)", "Gulf Air (GF)", "Oman Air (WY)", "Kuwait Airways (KU)",
+    "Singapore Airlines (SQ)", "Scoot (TR)", "Malaysia Airlines (MH)", "AirAsia (AK)",
+    "Batik Air Malaysia (OD)", "Thai Airways (TG)", "SriLankan Airlines (UL)",
+    "Cathay Pacific (CX)", "Japan Airlines (JL)", "ANA All Nippon Airways (NH)",
+    "Korean Air (KE)", "British Airways (BA)", "Virgin Atlantic (VS)", "Lufthansa (LH)",
+    "Air France (AF)", "KLM Royal Dutch Airlines (KL)", "Turkish Airlines (TK)",
+    "Swiss International Air Lines (SWISS)", "Finnair (AY)", "ITA Airways (AZ)",
+    "United Airlines (UA)", "Delta Air Lines (DL)", "American Airlines (AA)",
+    "Air Canada (AC)", "Qantas (QF)", "Ethiopian Airlines (ET)", "Kenya Airways (KQ)",
+    "Other / Custom Airline"
+])
+
+airline_choice = st.sidebar.selectbox(
+    "Airline Carrier (Type name or IATA code)",
+    AIRLINES_LIST,
+    index=AIRLINES_LIST.index("IndiGo (6E)")
+)
+
+if airline_choice == "Other / Custom Airline":
+    airline_name = st.sidebar.text_input("Enter Custom Airline Name", value="Charter / Cargo")
+else:
+    airline_name = airline_choice
 
 orig_label = st.sidebar.selectbox(
     "Departure Airport (IATA or City)",
