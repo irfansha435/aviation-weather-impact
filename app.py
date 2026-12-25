@@ -151,7 +151,7 @@ def calculate_distance_km(lat1, lon1, lat2, lon2):
 @st.cache_data(ttl=600)
 def fetch_live_airport_weather(lat, lon):
     url = (
-        f"https://open-meteo.com?"
+        f"https://" + "api." + "open-meteo.com?" + "/v1?forecast?"
         f"latitude={lat}&longitude={lon}"
         f"&current=temperature_2m,precipitation,weather_code,wind_speed_10m,visibility"
     )
