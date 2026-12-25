@@ -388,7 +388,7 @@ mid_lon = (orig_info["lon"] + dest_info["lon"]) / 2
 zoom_level = 4.2 if distance_km < 1600 else (2.5 if distance_km < 4500 else 1.4)
 
 map_fig = go.Figure()
-map_fig.add_trace(go.Scattermapbox(
+map_fig.add_trace(go.Scattermap(
     mode="lines+markers",
     lon=[orig_info["lon"], dest_info["lon"]],
     lat=[orig_info["lat"], dest_info["lat"]],
@@ -398,7 +398,7 @@ map_fig.add_trace(go.Scattermapbox(
     hoverinfo="text"
 ))
 map_fig.update_layout(
-    mapbox=dict(
+    map=dict(
         style="carto-darkmatter",
         center=dict(lat=mid_lat, lon=mid_lon),
         zoom=zoom_level
