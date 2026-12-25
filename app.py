@@ -487,7 +487,7 @@ leaflet_css = "https://" + "unpkg.com" + "/leaflet@1.9.4/dist/leaflet.css"
 tile_url = "https://" + "{s}.basemaps." + "cartocdn.com" + "/dark_all/{z}/{x}/{y}{r}.png"
 svg_ns = "http://" + "www.w3.org" + "/2000/svg"
 
-    radar_html = """
+radar_html = """
     <!DOCTYPE html>
     <html>
     <head>
