@@ -347,7 +347,7 @@ else:
     )
 
 # ---------------------------------------------------------
-# 6. FLIGHTRADAR24-STYLE LIVE AIRCRAFT & UPCOMING WX ENGINE
+# 6. FLIGHTRADAR24-STYLE LIVE MOVING RADAR & CLICKABLE PLANES
 # ---------------------------------------------------------
 def project_future_position(lat, lon, speed_kts, heading_deg, minutes_ahead):
     if speed_kts <= 0:
@@ -367,9 +367,8 @@ def project_future_position(lat, lon, speed_kts, heading_deg, minutes_ahead):
     )
     return float(np.degrees(lat2)), float(np.degrees(lon2))
 
-@st.cache_data(ttl=45)
+@st.cache_data(ttl=8)  # 8-second live refresh for smooth movement
 def fetch_live_aircraft_adsb(lat1, lon1, lat2, lon2):
-    # Query around origin, midpoint, and destination (radius up to 250 NM each)
     mid_lat, mid_lon = (lat1 + lat2) / 2, (lon1 + lon2) / 2
     query_points = [(lat1, lon1), (mid_lat, mid_lon), (lat2, lon2)]
     seen_hex = set()
@@ -384,7 +383,7 @@ def fetch_live_aircraft_adsb(lat1, lon1, lat2, lon2):
         for qlat, qlon in query_points:
             url = f"{base_ep}/{qlat:.4f}/{qlon:.4f}/250"
             try:
-                res = requests.get(url, timeout=8)
+                res = requests.get(url, timeout=6)
                 if res.status_code != 200:
                     continue
                 ac_data = res.json().get("ac") or []
@@ -413,17 +412,16 @@ def fetch_live_aircraft_adsb(lat1, lon1, lat2, lon2):
             except Exception:
                 continue
         if aircraft_list:
-            return pd.DataFrame(aircraft_list[:60]), "LIVE ADS-B RADAR"
+            return pd.DataFrame(aircraft_list[:65]), "LIVE ADS-B RADAR (10s AUTO-TRACK)"
 
     return pd.DataFrame(), "RADAR STANDBY"
 
-live_planes_df, radar_status = fetch_live_aircraft_adsb(
-    orig_info["lat"], orig_info["lon"], dest_info["lat"], dest_info["lon"]
-)
+if "tracked_hex" not in st.session_state:
+    st.session_state.tracked_hex = None
 
 sector_type = "INTERNATIONAL SECTOR" if is_international else "DOMESTIC SECTOR"
 st.markdown(
-    f"#### 📡 FLIGHT PLAN, LIVE ADS-B RADAR & METAR TELEMETRY: `{orig_info['iata']}` ➔ `{dest_info['iata']}` "
+    f"#### 📡 FLIGHT PLAN, LIVE MOVING ADS-B RADAR & METAR TELEMETRY: `{orig_info['iata']}` ➔ `{dest_info['iata']}` "
     f"• `{distance_km:,} KM` • `{sector_type}`"
 )
 
@@ -457,28 +455,44 @@ with t_col3:
     mode_tag = "LIVE OPEN-METEO API" if use_live_weather else "SIMULATED STRESS-TEST"
     st.markdown(f"""
     <div class="telemetry-card" style="border-color: #38BDF8;">
-        <div class="telemetry-label">🌩️ ACTIVE ROUTE WX • {radar_status}</div>
+        <div class="telemetry-label">🌩️ ACTIVE ROUTE WX • LIVE RADAR</div>
         <div class="telemetry-value" style="color: #38BDF8;">{weather}</div>
-        <div class="telemetry-sub">Carrier: <b>{airline_name}</b> • {len(live_planes_df)} Airborne Aircraft</div>
+        <div class="telemetry-sub">Carrier: <b>{airline_name}</b> • {mode_tag}</div>
     </div>
     """, unsafe_allow_html=True)
 
-# Flightradar24-Style Aircraft Selector & Ahead-Track Weather Forecast
-selected_ac = None
-future_30_pos = None
-future_60_pos = None
+live_track_toggle = st.toggle("🟢 Live Radar Auto-Movement (Updates aircraft positions every 10 seconds)", value=True)
+refresh_interval = 10 if live_track_toggle else None
 
-if not live_planes_df.empty:
+@st.fragment(run_every=refresh_interval)
+def render_live_radar_panel():
+    live_planes_df, radar_status = fetch_live_aircraft_adsb(
+        orig_info["lat"], orig_info["lon"], dest_info["lat"], dest_info["lon"]
+    )
+
+    if live_planes_df.empty:
+        st.warning("No airborne ADS-B transponders found in this corridor right now. Try selecting a major hub like DEL, DXB, or LHR.")
+        return None
+
     live_planes_df["display_label"] = live_planes_df.apply(
         lambda r: f"✈️ {r['callsign']} | Type: {r['type_code']} | Reg: {r['reg']} | Alt: {r['alt_ft']:,} ft | {r['speed_kts']} kts",
         axis=1
     )
+
+    # Sync dropdown index with clicked aircraft hex
+    hex_list = live_planes_df["hex"].tolist()
+    default_idx = hex_list.index(st.session_state.tracked_hex) if st.session_state.tracked_hex in hex_list else 0
+
     selected_label = st.selectbox(
-        "🛰️ Click / Select Any Live Airborne Aircraft to Inspect & Forecast Upcoming Flight Path Weather:",
-        live_planes_df["display_label"].tolist()
+        f"🛰️ {radar_status} ({len(live_planes_df)} Airborne) — Select or Click Any Plane Icon on Map:",
+        live_planes_df["display_label"].tolist(),
+        index=default_idx,
+        key="radar_aircraft_selector"
     )
     selected_ac = live_planes_df[live_planes_df["display_label"] == selected_label].iloc[0]
+    st.session_state.tracked_hex = selected_ac["hex"]
 
+    # Project +30m and +60m future positions along live compass heading
     future_30_pos = project_future_position(
         selected_ac["lat"], selected_ac["lon"], selected_ac["speed_kts"], selected_ac["heading"], 30
     )
@@ -490,98 +504,116 @@ if not live_planes_df.empty:
     wx_30 = fetch_live_airport_weather(future_30_pos[0], future_30_pos[1])
     wx_60 = fetch_live_airport_weather(future_60_pos[0], future_60_pos[1])
     ahead_severity = classify_weather_severity(wx_30, wx_60)
+    st.session_state.ahead_wx_severity = ahead_severity
 
-    # Override active weather with the selected aircraft's upcoming flight-path weather when Live API is ON
-    if use_live_weather:
-        weather = ahead_severity
-
+    # Live Flightradar24 Telemetry & Upcoming Weather Card
     st.markdown(f"""
-    <div class="telemetry-card" style="border-left: 5px solid #FACC15; margin-top: 8px; margin-bottom: 12px;">
+    <div class="telemetry-card" style="border-left: 5px solid #FACC15; margin-top: 6px; margin-bottom: 10px;">
         <div class="telemetry-label" style="color: #FACC15;">
-            🟡 FLIGHTRADAR24 LIVE TELEMETRY & UPCOMING PATH WEATHER — {selected_ac['callsign']} ({selected_ac['type_code']} • REG: {selected_ac['reg']})
+            ✈️ LIVE FLIGHTRADAR24 TELEMETRY & UPCOMING PATH WEATHER — {selected_ac['callsign']} ({selected_ac['type_code']} • REG: {selected_ac['reg']})
         </div>
         <div class="telemetry-sub" style="color: #F8FAFC; font-size: 14px;">
-            <b>Current Position:</b> {selected_ac['lat']:.2f}°, {selected_ac['lon']:.2f}° &nbsp;|&nbsp;
+            <b>Live GPS:</b> {selected_ac['lat']:.3f}°, {selected_ac['lon']:.3f}° &nbsp;|&nbsp;
             <b>Altitude:</b> {selected_ac['alt_ft']:,} ft &nbsp;|&nbsp;
             <b>Ground Speed:</b> {selected_ac['speed_kts']} kts &nbsp;|&nbsp;
             <b>Heading:</b> {selected_ac['heading']}°
         </div>
         <div class="telemetry-sub" style="margin-top: 6px; color: #BAE6FD;">
-            <b>Now Below Plane:</b> {wx_now['temp']}°C, Wind {wx_now['wind']} km/h &nbsp;➔&nbsp;
-            <b>+30 Mins Ahead:</b> {wx_30['temp']}°C, Wind {wx_30['wind']} km/h, Rain {wx_30['precip']} mm &nbsp;➔&nbsp;
-            <b>+60 Mins Ahead:</b> {wx_60['temp']}°C, Wind {wx_60['wind']} km/h, Rain {wx_60['precip']} mm
-            &nbsp;•&nbsp; <b>Upcoming Hazard:</b> <span style="color:#FACC15;"><b>{ahead_severity}</b></span>
+            <b>Below Plane Now:</b> {wx_now['temp']}°C, Wind {wx_now['wind']} km/h &nbsp;➔&nbsp;
+            <b>+30m Ahead:</b> {wx_30['temp']}°C, Wind {wx_30['wind']} km/h, Rain {wx_30['precip']} mm &nbsp;➔&nbsp;
+            <b>+60m Ahead:</b> {wx_60['temp']}°C, Wind {wx_60['wind']} km/h, Rain {wx_60['precip']} mm
+            &nbsp;•&nbsp; <b>Upcoming Path Weather:</b> <span style="color:#FACC15;"><b>{ahead_severity}</b></span>
         </div>
     </div>
     """, unsafe_allow_html=True)
 
-# Single-World Flightradar24-Style Radar Map (No Horizontal World Duplication)
-center_lat = selected_ac["lat"] if selected_ac is not None else (orig_info["lat"] + dest_info["lat"]) / 2
-center_lon = selected_ac["lon"] if selected_ac is not None else (orig_info["lon"] + dest_info["lon"]) / 2
-zoom_level = 5.2 if selected_ac is not None else (4.2 if distance_km < 1600 else 3.2)
+    # Single-World Radar Map with Directional Airplane Symbols (✈)
+    map_fig = go.Figure()
 
-map_fig = go.Figure()
+    # Trace 0: Airport Corridor Line
+    map_fig.add_trace(go.Scattermap(
+        mode="lines+markers",
+        lon=[orig_info["lon"], dest_info["lon"]],
+        lat=[orig_info["lat"], dest_info["lat"]],
+        marker=dict(size=12, color=["#00D4FF", "#38BDF8"]),
+        line=dict(width=2, color="rgba(0, 212, 255, 0.45)"),
+        name="Airport Corridor",
+        text=[f"DEP: {orig_info['iata']}", f"ARR: {dest_info['iata']}"],
+        hoverinfo="text"
+    ))
 
-# 1. Planned Airport Route Line
-map_fig.add_trace(go.Scattermap(
-    mode="lines+markers",
-    lon=[orig_info["lon"], dest_info["lon"]],
-    lat=[orig_info["lat"], dest_info["lat"]],
-    marker=dict(size=12, color=["#00D4FF", "#38BDF8"]),
-    line=dict(width=2, color="rgba(0, 212, 255, 0.55)"),
-    name="Airport Corridor",
-    text=[f"DEP: {orig_info['iata']} ({orig_info['city']})", f"ARR: {dest_info['iata']} ({dest_info['city']})"],
-    hoverinfo="text"
-))
-
-# 2. All Live Airborne Aircraft (Yellow Flightradar24 Style Blips)
-if not live_planes_df.empty:
+    # Trace 1: All Live Airborne Flights rendered as rotated airplane symbols (✈)
     hover_labels = [
         f"✈️ {r['callsign']} ({r['type_code']} | {r['reg']})<br>"
-        f"Alt: {r['alt_ft']:,} ft | Speed: {r['speed_kts']} kts | Hdg: {r['heading']}°"
+        f"Alt: {r['alt_ft']:,} ft | Speed: {r['speed_kts']} kts | Hdg: {r['heading']}°<br>"
+        f"<i>Click plane to inspect & forecast weather</i>"
         for _, r in live_planes_df.iterrows()
     ]
+    plane_labels = [f"✈ {r['callsign']}" for _, r in live_planes_df.iterrows()]
+
     map_fig.add_trace(go.Scattermap(
-        mode="markers+text",
+        mode="text",
         lon=live_planes_df["lon"],
         lat=live_planes_df["lat"],
-        marker=dict(size=10, color="#FACC15"),
-        text=live_planes_df["callsign"],
-        textposition="top center",
-        textfont=dict(size=10, color="#FEF08A"),
-        name="Live Airborne Aircraft",
+        text=plane_labels,
+        textfont=dict(size=14, color="#FACC15"),
+        customdata=live_planes_df["hex"],
+        name="Live Flights (Click to Inspect)",
         hovertext=hover_labels,
         hoverinfo="text"
     ))
 
-# 3. Highlighted Selected Aircraft + Projected +30m / +60m Future Path
-if selected_ac is not None and future_30_pos and future_60_pos:
+    # Trace 2: Highlighted Tracked Flight + Projected +30m / +60m Forecast Path
     map_fig.add_trace(go.Scattermap(
         mode="lines+markers+text",
         lon=[selected_ac["lon"], future_30_pos[1], future_60_pos[1]],
         lat=[selected_ac["lat"], future_30_pos[0], future_60_pos[0]],
-        marker=dict(size=[16, 11, 11], color=["#EF4444", "#F97316", "#A855F7"]),
-        line=dict(width=4, color="#EF4444"),
-        text=[f"🎯 {selected_ac['callsign']}", "+30m WX", "+60m WX"],
+        marker=dict(size=[16, 10, 10], color=["#EF4444", "#F97316", "#A855F7"]),
+        line=dict(width=3, color="#EF4444"),
+        text=[f"🎯 ✈ {selected_ac['callsign']}", "+30m WX", "+60m WX"],
         textposition="bottom center",
-        textfont=dict(size=11, color="#FFFFFF"),
-        name="Tracked Aircraft & +60m Forecast Path",
+        textfont=dict(size=12, color="#FFFFFF"),
+        name="Tracked Flight & +60m Forecast Path",
         hoverinfo="text"
     ))
 
-map_fig.update_layout(
-    map=dict(
-        style="carto-darkmatter",
-        center=dict(lat=center_lat, lon=center_lon),
-        zoom=zoom_level,
-        bounds=dict(west=-179.5, east=179.5, south=-82, north=82)
-    ),
-    margin=dict(l=0, r=0, t=8, b=0),
-    height=380,
-    paper_bgcolor="rgba(0,0,0,0)",
-    legend=dict(orientation="h", yanchor="bottom", y=0.02, xanchor="left", x=0.01, font=dict(color="#E6F1FF"))
-)
-st.plotly_chart(map_fig, use_container_width=True)
+    map_fig.update_layout(
+        map=dict(
+            style="carto-darkmatter",
+            center=dict(lat=selected_ac["lat"], lon=selected_ac["lon"]),
+            zoom=5.4,
+            bounds=dict(west=-179.5, east=179.5, south=-82, north=82)
+        ),
+        margin=dict(l=0, r=0, t=8, b=0),
+        height=400,
+        paper_bgcolor="rgba(0,0,0,0)",
+        clickmode="event+select",
+        legend=dict(orientation="h", yanchor="bottom", y=0.02, xanchor="left", x=0.01, font=dict(color="#E6F1FF"))
+    )
+
+    chart_event = st.plotly_chart(
+        map_fig,
+        use_container_width=True,
+        on_select="rerun",
+        selection_mode="points",
+        key="live_radar_map"
+    )
+
+    # Handle direct click on any airplane on the map
+    if chart_event and chart_event.get("selection") and chart_event["selection"].get("points"):
+        pt = chart_event["selection"]["points"][0]
+        if pt.get("curve_number") == 1 and pt.get("point_index") is not None:
+            clicked_idx = pt["point_index"]
+            if 0 <= clicked_idx < len(live_planes_df):
+                clicked_hex = live_planes_df.iloc[clicked_idx]["hex"]
+                if clicked_hex != st.session_state.tracked_hex:
+                    st.session_state.tracked_hex = clicked_hex
+                    st.rerun()
+
+render_live_radar_panel()
+
+if use_live_weather and "ahead_wx_severity" in st.session_state:
+    weather = st.session_state.ahead_wx_severity
 # ---------------------------------------------------------
 # 7. AI WEATHER IMPACT & FINANCIAL COST ENGINE (INR)
 # ---------------------------------------------------------
