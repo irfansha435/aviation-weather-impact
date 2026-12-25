@@ -646,13 +646,13 @@ radar_html = """
     """
 
     radar_html = (
-        radar_html
-        .replace("__LEAFLET_JS__", leaflet_js)
-        .replace("__LEAFLET_CSS__", leaflet_css)
-        .replace("__TILE_URL__", tile_url)
-        .replace("__SVG_NS__", svg_ns)
-        .replace("__PLANES_JSON__", planes_json)
-        .replace("__ROUTE_JSON__", route_json)
+    radar_html
+    .replace("__LEAFLET_JS__", leaflet_js)
+    .replace("__LEAFLET_CSS__", leaflet_css)
+    .replace("__TILE_URL__", tile_url)
+    .replace("__SVG_NS__", svg_ns)
+    .replace("__PLANES_JSON__", planes_json)
+    .replace("__ROUTE_JSON__", route_json)
     )
 
     components.html(radar_html, height=430)
